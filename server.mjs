@@ -605,7 +605,7 @@ async function handleRequest(req, res) {
       if (!fs.statSync(candidate).isFile()) { send(res, 'Not found', 'text/plain; charset=utf-8', 404); return; }
     } catch { send(res, 'Not found', 'text/plain; charset=utf-8', 404); return; }
     const contentType = STATIC_MIMES[path.extname(candidate).toLowerCase()] || 'application/octet-stream';
-    const cache = ['app.js', 'style.css', 'icons.js'].includes(path.basename(candidate)) ? 'no-cache' : 'public, max-age=3600';
+    const cache = ['app.js', 'style.css', 'icons.js', 'theme.js'].includes(path.basename(candidate)) ? 'no-cache' : 'public, max-age=3600';
     send(res, fs.readFileSync(candidate), contentType, 200, cache);
     return;
   }

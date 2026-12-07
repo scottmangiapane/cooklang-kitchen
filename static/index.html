@@ -3,18 +3,19 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="color-scheme" content="light">
-  <meta name="theme-color" content="#f8f7f2">
+  <meta name="theme-color" content="#f6f2ea">
   <meta name="description" content="A simple, self-hosted Cooklang recipe library.">
   <link rel="icon" href="/static/logo.svg" type="image/svg+xml">
   <title>Cooklang Kitchen</title>
   <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/theme.js"></script>
   <script src="/static/icons.js" defer></script>
   <script src="/static/app.js" defer></script>
 </head>
 <body>
   <header class="topbar">
     <a class="brand" href="#/" aria-label="Kitchen home"><img class="brand-mark" src="/static/logo.svg" alt=""><span><span class="brand-accent">Cooklang</span> Kitchen</span></a>
+    <div class="theme-picker" id="theme-picker" role="group" aria-label="Color theme"></div>
   </header>
   <main id="app" class="shell" aria-live="polite">
     <div class="loading"><span class="spinner"></span> Loading recipes…</div>

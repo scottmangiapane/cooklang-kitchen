@@ -31,7 +31,10 @@ async function readApiJson(response, fallbackMessage){
   if(!data||typeof data!=='object')throw new Error('The server returned an invalid response.');
   return data;
 }
-function tagMarkup(tags, limit=Infinity){ const all=tags||[]; const shown=all.slice(0,limit); const hidden=Math.max(0,all.length-shown.length); return shown.map(t=>`<span class="tag">${icon('tag','tag-icon')}${esc(t)}</span>`).join('')+(hidden?`<span class="tag tag-overflow" title="${hidden} more tags" aria-label="${hidden} more tags">+${hidden}</span>`:''); }
+function tagMarkup(tags, limit=Infinity){ const all=tags||[]; const shown=all.slice(0,limit); const hidden=Math.max(0,all.length-shown.length); return shown.map(t=>`<span class="tag">${esc(t)}</span>`).join('')+(hidden?`<span class="tag tag-overflow" title="${hidden} more tags" aria-label="${hidden} more tags">+${hidden}</span>`:''); }
+const TONES=4;
+function toneFor(text){let h=0;for(const c of String(text))h=(h*31+c.codePointAt(0))>>>0;return h%TONES;}
+function monogram(title){const ch=[...String(title).trim()].find(c=>/\p{L}|\p{N}/u.test(c));return ch?ch.toLocaleUpperCase():'•';}
 function goHome(){ if(location.hash !== '#/') location.hash = '/'; else loadIndex(); }
 
 async function loadIndex(){
@@ -51,16 +54,15 @@ async function loadIndex(){
 function renderHome(query='', directoryOk=true){
   const q=query.trim().toLocaleLowerCase();
   const recipes=recipeCache.filter(r=>!q || r.title.toLocaleLowerCase().includes(q) || (r.tags||[]).some(t=>t.toLocaleLowerCase().includes(q)) || r.id.toLocaleLowerCase().includes(q));
-  const sort = document.getElementById('sort-order')?.value || 'title';
-  recipes.sort((a,b)=> sort==='filename' ? a.id.localeCompare(b.id) : a.title.localeCompare(b.title,undefined,{sensitivity:'base'}));
+  recipes.sort((a,b)=>a.title.localeCompare(b.title,undefined,{sensitivity:'base'}));
   app.innerHTML=`
     ${!directoryOk?'<div class="error-banner">The configured recipes folder is not available inside the container. Verify the bind mount in compose.yaml.</div>':''}
-    <section class="hero"><h1>Recipes</h1><div class="hero-count"><span class="count-number">${recipeCache.length}</span><span class="count-label">${recipeCache.length===1?'recipe':'recipes'}</span></div></section>
+    <section class="hero"><div><p class="eyebrow">Your recipe library</p><h1>Recipes</h1></div><div class="hero-count"><span class="count-number">${recipeCache.length}</span><span class="count-label">${recipeCache.length===1?'recipe':'recipes'}</span></div></section>
     <div class="search-wrap">${icon('search','search-icon')}<input class="search" id="recipe-search" type="search" placeholder="Search recipes or tags…" value="${esc(query)}" autocomplete="off" aria-label="Search recipes"><span class="shortcut" title="Press / to focus search" aria-label="Keyboard shortcut: press slash to search">/</span></div>
-    <div class="toolbar"><span class="results-label" id="results-count">${recipes.length} ${recipes.length===1?'recipe':'recipes'}${q?' found':''}</span><label class="sort-label">Sort by <select id="sort-order" class="sort-select" aria-label="Sort recipes"><option value="title" ${sort==='title'?'selected':''}>Name</option><option value="filename" ${sort==='filename'?'selected':''}>File name</option></select></label></div>
+    <div class="toolbar"><span class="results-label" id="results-count">${recipes.length} ${recipes.length===1?'recipe':'recipes'}${q?' found':''}</span></div>
     ${recipes.length?`<div class="recipe-grid">${recipes.map((r,i)=>{
       const photo = r.photo_available ? `<img class="card-photo" src="${esc(photoUrl(r.id,'card',r.photo_version))}" alt="" loading="lazy" decoding="async" onerror="this.remove();this.parentElement.classList.add('photo-missing')">` : '';
-      return `<a class="recipe-card ${r.photo_available?'has-photo':''}" href="${recipeUrl(r.url_id)}"><div class="card-top ${r.photo_available?'with-photo':''}">${r.photo_available?photo:`<span class="card-icon">${icon('bookOpen')}</span>`}<span class="card-number">${String(i+1).padStart(2,'0')}</span></div><h2 class="card-title">${esc(r.title)}</h2><div class="tag-row">${tagMarkup(r.tags,6)}</div><div class="card-footer"><span>${icon('forkKnife')} ${r.ingredient_count||0} ingredients</span><span>${icon('list')} ${r.step_count||0} steps</span></div></a>`;
+      return `<a class="recipe-card ${r.photo_available?'has-photo':''}" href="${recipeUrl(r.url_id)}"><div class="card-media tone-${toneFor(r.title)}"><span class="card-monogram" aria-hidden="true">${esc(monogram(r.title))}</span>${photo}</div><h2 class="card-title">${esc(r.title)}</h2><div class="tag-row">${tagMarkup(r.tags,4)}</div><div class="card-footer"><span>${icon('forkKnife')} ${r.ingredient_count||0} ingredients</span><span>${icon('list')} ${r.step_count||0} steps</span></div></a>`;
     }).join('')}</div>`:`<div class="empty"><strong>${recipeCache.length?'No matching recipes':'No recipes found'}</strong><span>${recipeCache.length?'Try another name or tag.':'Add .cook or .txt recipe files to the mounted Recipes folder.'}</span></div>`}
   `;
   const input=document.getElementById('recipe-search');
@@ -69,7 +71,6 @@ function renderHome(query='', directoryOk=true){
     renderHome(value,directoryOk);
     const next=document.getElementById('recipe-search'); next.focus(); next.setSelectionRange(cursor,cursor);
   });
-  document.getElementById('sort-order').addEventListener('change',()=>renderHome(document.getElementById('recipe-search').value,directoryOk));
 }
 
 function recipeAst(recipe){return recipe.recipe;}
@@ -186,7 +187,7 @@ function contentTextMarkup(recipe,content){
 }
 function noteMarkup(texts){
   const notes=Array.isArray(texts)?texts:[texts];
-  return `<aside class="notes-box"><h3>Notes</h3>${notes.map(text=>`<p>${esc(text).replace(/\n/g,'<br>')}</p>`).join('')}</aside>`;
+  return `<aside class="notes-box"><h3>Cook's notes</h3>${notes.map(text=>`<p>${esc(text).replace(/\n/g,'<br>')}</p>`).join('')}</aside>`;
 }
 
 function renderServingControl(){
