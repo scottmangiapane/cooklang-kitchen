@@ -14,7 +14,8 @@ const human = v => {
   if (Array.isArray(v)) return v.map(human).filter(Boolean).join(', ');
   if (v && typeof v === 'object') {
     if ('name' in v || 'url' in v) return [v.name, v.url].filter(Boolean).join(' — ');
-    return JSON.stringify(v);
+    // Nested front matter, e.g. time: { prep, cook }: label each part.
+    return Object.entries(v).map(([key, value]) => [prettyKey(key), human(value)]).filter(([, value]) => value).map(([key, value]) => `${key}: ${value}`).join(' · ');
   }
   return String(v ?? '');
 };

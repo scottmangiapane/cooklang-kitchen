@@ -2,65 +2,67 @@
   <img src="static/logo.svg" width="140" alt="Cooklang Kitchen">
 </p>
 
-<p align="center">A lightweight, self-hosted browser for Cooklang recipes.</p>
+<p align="center">A lightweight, self-hosted browser for your <a href="https://cooklang.org/">Cooklang</a> recipes.</p>
+
+Point it at a folder of `.cook` files and you get a searchable recipe library in your browser. It's read-only: you keep editing recipes however you like, and the app picks up changes as you save them.
+
+![Recipe library](/screenshots/main-page.png)
+![Recipe page](/screenshots/recipe-page.png)
 
 ## Features
 
-- Browse and search a personal recipe collection, with optional recipe photos and tags.
-- Read Cooklang instructions with linked ingredients, cookware, and timers.
-- View official Cooklang notes, sections, and recipe front matter.
-- Scale ingredient quantities with the serving controls, including instruction-step tags and section-grouped sidebar ingredients.
-- Use clean, extensionless recipe URLs while keeping the original recipe filenames unchanged.
-- Cache recipe data and optimized photos for faster browsing.
-- Pick a color theme, or leave it on Auto to follow your system's light or dark mode. Your choice is remembered per browser.
+- Search by recipe name or tag. Press `/` to jump to the search box.
+- Recipe pages with highlighted ingredients, cookware, and timers, plus your notes and sections.
+- Scale servings up or down, and the ingredient quantities follow.
+- Recipe photos, with a tidy placeholder when there isn't one.
+- Five color themes, or Auto to follow your system's light or dark mode.
+- Sample recipes to explore until you add your own.
 
-## Parsing and rendering
+## Getting started
 
-Cooklang syntax is parsed by the official `@cooklang/cooklang` WASM bindings to `cooklang-rs`. The viewer uses the full parsed recipe returned by `Parser.parse()` for sections, components, quantities, metadata, and scaling. It also asks `Parser.parse_ast()` for the official source-structure AST because the full recipe model currently represents both plain text and note blocks as text content. The server uses the AST only to annotate the corresponding full-parse content items as `textBlock`, so the UI can consume one unified section/content structure. Cooklang syntax is never parsed by application-specific rules.
+You'll need Docker.
 
-Metadata is assembled once on the server from the parser's raw metadata map and interpreted standard fields. Only keys the parser interprets get special treatment; other spellings listed in the Cooklang conventions, such as `serves`, `yield`, `category`, or `introduction`, appear as ordinary fields. Arbitrary custom key/value pairs are supported; there is no frontend allowlist. The recipe `description` appears as an introductory paragraph under the title. The metadata table omits fields already represented elsewhere on the page (title, description, tags, and servings), and hides the `image` path when a recipe photo is actually displayed. Time values stay in their source-readable form rather than being reinterpreted for display.
-
-## Screenshots
-
-![Recipe collection](/screenshots/main-page.png)
-![Recipe detail](/screenshots/recipe-page.png)
-
-## Run it
-
-1. Put recipe files in `./recipes`. Files ending in `.cook`, `.txt`, and `.cook.txt` are supported. Until the folder has a recipe, the app shows a few bundled sample recipes from `./samples` so you can try it out; they step aside as soon as you add your own.
-2. Start the app:
-
-   ```sh
-   docker compose up -d --build
-   ```
-
+1. Put your recipes in `./recipes`. Files ending in `.cook`, `.txt`, or `.cook.txt` work, and subfolders are fine.
+2. Run `docker compose up -d --build`.
 3. Open <http://127.0.0.1:8080>.
 
-The app uses Node.js's built-in HTTP server and listens on port `8080` inside the container. Compose publishes it on the host's loopback interface by default. Recipes are mounted read-only, and the app runs as the unprivileged Node user.
+Until `./recipes` has a recipe, the app shows a few samples instead.
 
-## Configure deployment
+To use a different port or recipe folder, copy `compose.override.yaml.example` to `compose.override.yaml` and edit it. Compose picks it up automatically, and Git ignores it. Its port setting needs Docker Compose v2.24.4 or later.
 
-Keep machine-specific changes in `compose.override.yaml`; Docker Compose merges it automatically, and Git ignores it. Copy the example to get started:
+After pulling a new version, run `docker compose up -d --build` again. A plain restart keeps running the old version.
+
+## Writing recipes
+
+Recipes are standard Cooklang. A few things the app does with them:
+
+- **Photos:** put an image next to the recipe with the same name (`Pancakes.cook` and `Pancakes.jpg`), or set `image:` in the front matter to a path relative to the recipe. JPG, PNG, WebP, AVIF, and GIF all work.
+- **Description and tags:** `description:` and `tags:` in the front matter appear under the title.
+- **Servings:** `servings:` sets the starting point for scaling.
+- **Everything else** in the front matter shows up in a details table, as you wrote it.
+
+Recipe links drop the file extension, so `Pancakes.cook` lives at `/#/recipe/Pancakes`.
+
+## Security
+
+There's no login. Anyone who can reach the app can read every recipe in your recipe folder, along with its photo. By default it only listens on your own machine. If you expose it to a network, put it behind a reverse proxy that handles sign-in and HTTPS.
+
+The recipe folder is mounted read-only, and the app runs as an unprivileged user.
+
+## Development
+
+The app is a small Node.js server (`server.mjs`) and a plain HTML, CSS, and JavaScript page (`static/`), with no build step. It needs Node.js 26.
 
 ```sh
-cp compose.override.yaml.example compose.override.yaml
+npm install
+npm test
+RECIPES_DIR=recipes IMAGE_CACHE_DIR=image-cache RECIPE_CACHE_DIR=recipe-cache npm start
 ```
 
-The example publishes on <http://127.0.0.1:3000>. You can also change the recipe mount, image-cache and recipe-cache mounts, or container user in the override. The `!override` port syntax requires Docker Compose v2.24.4 or later.
+The server listens on port 8080, so stop the Docker container first.
 
-**Security note:** this application has no user authentication; anyone who can reach it can browse and download the configured recipe library and its photos. Keep the port bound to loopback unless network exposure is intentional. When exposing it through a reverse proxy or to a LAN/Internet, require authentication at that boundary and use TLS. Do not publish the container port directly to an untrusted network. The server only serves recipe and photo files from the configured recipe directory; keep that directory limited to content you intend to publish.
+All Cooklang parsing is done by the official [`@cooklang/cooklang`](https://www.npmjs.com/package/@cooklang/cooklang) parser, and the app shows what the parser returns. Please keep it that way: no custom parsing, and no extra handling for front-matter keys the parser doesn't recognize. The one exception is notes. The parser's main output doesn't tell notes apart from steps, so the server parses each recipe a second time with `parse_ast()` and uses that only to mark which paragraphs are notes.
 
-Useful commands:
+## License
 
-```sh
-docker compose logs -f
-docker compose down
-```
-
-## Recipes and photos
-
-The app supports Cooklang recipes with YAML front matter, sections, notes, ingredients, cookware, and timers. Photos are optional: put an image beside a recipe with the same base name, or set `image:` to a relative path in front matter. JPG, PNG, WebP, AVIF, and GIF are supported. Recipe files are limited to 5 MiB and photo files to 25 MiB; image decoding is limited to 40 megapixels to reduce resource-exhaustion risk.
-
-Recipe links omit the supported `.cook`, `.txt`, and `.cook.txt` filename suffixes. If two files map to the same extensionless URL, the first one in the sorted recipe inventory is shown.
-
-On a recipe page, use the serving controls to scale ingredient quantities. Press `/` to focus search, or `Escape` to clear it.
+[MIT](LICENSE)
