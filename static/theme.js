@@ -1,13 +1,14 @@
 // Applies the saved color theme before first paint and builds the theme picker.
 // The saved choice may be "auto", which follows the system light/dark setting.
 (() => {
+  // Auto is last so the default dot stays put when the right-aligned picker expands leftward.
   const THEMES = [
-    { id: 'auto', label: 'Auto (match system)' },
     { id: 'linen', label: 'Linen', color: '#f6f2ea' },
     { id: 'night', label: 'Midnight', color: '#0e121b' },
     { id: 'paper', label: 'Paper', color: '#ffffff' },
     { id: 'coastal', label: 'Coastal', color: '#edf3f7' },
     { id: 'citrus', label: 'Citrus', color: '#fff6e2' },
+    { id: 'auto', label: 'Auto (match system)' },
   ];
   const KEY = 'kitchen-theme';
   const darkQuery = window.matchMedia?.('(prefers-color-scheme: dark)');
