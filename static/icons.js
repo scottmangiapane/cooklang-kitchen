@@ -12,9 +12,7 @@
     cookingPot: '<path d="M2 12h20"/><path d="M4 12v7a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7"/><path d="M10 12V5a2 2 0 0 1 4 0v7"/><path d="M7 5V3"/><path d="M17 5V3"/>',
     clock: '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
     plus: '<path d="M12 5v14"/><path d="M5 12h14"/>',
-    minus: '<path d="M5 12h14"/>',
-    tag: '<path d="M20.59 13.41 11 3.83A2 2 0 0 0 9.59 3H4a1 1 0 0 0-1 1v5.59A2 2 0 0 0 3.59 11l9.58 9.59a2 2 0 0 0 2.83 0l4.59-4.59a2 2 0 0 0 0-2.59Z"/><circle cx="7.5" cy="7.5" r=".5"/>',
-    refreshCw: '<path d="M20 7v5h-5"/><path d="M4 17v-5h5"/><path d="M5.6 9A7 7 0 0 1 17.8 6L20 12M4 12l2.2 6A7 7 0 0 0 18.4 15"/>'
+    minus: '<path d="M5 12h14"/>'
   };
   window.kitchenIcon = (name, className = '') => {
     const body = paths[name] || paths.bookOpen;

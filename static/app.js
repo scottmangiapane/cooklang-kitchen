@@ -35,7 +35,6 @@ function tagMarkup(tags, limit=Infinity){ const all=tags||[]; const shown=all.sl
 const TONES=4;
 function toneFor(text){let h=0;for(const c of String(text))h=(h*31+c.codePointAt(0))>>>0;return h%TONES;}
 function monogram(title){const ch=[...String(title).trim()].find(c=>/\p{L}|\p{N}/u.test(c));return ch?ch.toLocaleUpperCase():'•';}
-function goHome(){ if(location.hash !== '#/') location.hash = '/'; else loadIndex(); }
 
 async function loadIndex(){
   app.innerHTML='<div class="loading"><span class="spinner"></span> Loading recipes…</div>';
@@ -61,8 +60,8 @@ function renderHome(query='', directoryOk=true){
     <div class="search-wrap">${icon('search','search-icon')}<input class="search" id="recipe-search" type="search" placeholder="Search recipes or tags…" value="${esc(query)}" autocomplete="off" aria-label="Search recipes"><span class="shortcut" title="Press / to focus search" aria-label="Keyboard shortcut: press slash to search">/</span></div>
     <div class="toolbar"><span class="results-label" id="results-count">${recipes.length} ${recipes.length===1?'recipe':'recipes'}${q?' found':''}</span></div>
     ${recipes.length?`<div class="recipe-grid">${recipes.map((r,i)=>{
-      const photo = r.photo_available ? `<img class="card-photo" src="${esc(photoUrl(r.id,'card',r.photo_version))}" alt="" loading="lazy" decoding="async" onerror="this.remove();this.parentElement.classList.add('photo-missing')">` : '';
-      return `<a class="recipe-card ${r.photo_available?'has-photo':''}" href="${recipeUrl(r.url_id)}"><div class="card-media tone-${toneFor(r.title)}"><span class="card-monogram" aria-hidden="true">${esc(monogram(r.title))}</span>${photo}</div><h2 class="card-title">${esc(r.title)}</h2><div class="tag-row">${tagMarkup(r.tags,4)}</div><div class="card-footer"><span>${icon('forkKnife')} ${r.ingredient_count||0} ingredients</span><span>${icon('list')} ${r.step_count||0} steps</span></div></a>`;
+      const photo = r.photo_available ? `<img class="card-photo" src="${esc(photoUrl(r.id,'card',r.photo_version))}" alt="" loading="lazy" decoding="async" onerror="this.remove()">` : '';
+      return `<a class="recipe-card" href="${recipeUrl(r.url_id)}"><div class="card-media tone-${toneFor(r.title)}"><span class="card-monogram" aria-hidden="true">${esc(monogram(r.title))}</span>${photo}</div><h2 class="card-title">${esc(r.title)}</h2><div class="tag-row">${tagMarkup(r.tags,4)}</div><div class="card-footer"><span>${icon('forkKnife')} ${r.ingredient_count||0} ingredients</span><span>${icon('list')} ${r.step_count||0} steps</span></div></a>`;
     }).join('')}</div>`:`<div class="empty"><strong>${recipeCache.length?'No matching recipes':'No recipes found'}</strong><span>${recipeCache.length?'Try another name or tag.':'Add .cook or .txt recipe files to the mounted Recipes folder.'}</span></div>`}
   `;
   const input=document.getElementById('recipe-search');
@@ -228,7 +227,7 @@ function renderRecipe(recipe=currentRecipe,reset=false){
   if(reset){servingStateFor(meta);checkedIngredients=new Set();}
   const ingredientSections=sidebarIngredients(recipe),ingredients=ingredientSections.flatMap(section=>section.items),ingredientCount=ingredients.length,cookware=sidebarCookware(recipe);
   const title=String(meta.title||recipe.id.replace(/\.cook(?:\.txt)?$|\.txt$/i,'').replace(/[_-]/g,' ')||'Untitled recipe');
-  const tags=recipeTags(meta),photo=recipe.photo_available?`<img class="recipe-photo" src="${esc(photoUrl(recipe.id,'detail',recipe.photo_version))}" alt="${esc(title)}" onerror="this.remove();this.parentElement.classList.add('photo-missing')">`:'';
+  const tags=recipeTags(meta),photo=recipe.photo_available?`<img class="recipe-photo" src="${esc(photoUrl(recipe.id,'detail',recipe.photo_version))}" alt="${esc(title)}" onerror="this.parentElement.classList.add('photo-missing');this.remove()">`:'';
   let stepNumber=0,currentSection='',stepsMarkup='';
   for(const section of astSections(ast)){
     const sectionName=section.name||'';

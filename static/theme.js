@@ -1,30 +1,37 @@
 // Applies the saved color theme before first paint and builds the theme picker.
+// The saved choice may be "auto", which follows the system light/dark setting.
 (() => {
   const THEMES = [
+    { id: 'auto', label: 'Auto (match system)' },
     { id: 'linen', label: 'Linen', color: '#f6f2ea' },
-    { id: 'citrus', label: 'Citrus', color: '#fff6e2' },
-    { id: 'coastal', label: 'Coastal', color: '#edf3f7' },
     { id: 'night', label: 'Midnight', color: '#0e121b' },
+    { id: 'paper', label: 'Paper', color: '#ffffff' },
+    { id: 'coastal', label: 'Coastal', color: '#edf3f7' },
+    { id: 'citrus', label: 'Citrus', color: '#fff6e2' },
   ];
   const KEY = 'kitchen-theme';
+  const darkQuery = window.matchMedia?.('(prefers-color-scheme: dark)');
   const valid = id => THEMES.some(theme => theme.id === id);
-  const stored = () => { try { return localStorage.getItem(KEY); } catch { return null; } };
-  const fallback = () => (window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'night' : 'linen');
-  const current = () => (valid(stored()) ? stored() : fallback());
+  const choice = () => {
+    let saved = null;
+    try { saved = localStorage.getItem(KEY); } catch { /* Storage unavailable: use auto. */ }
+    return valid(saved) ? saved : 'auto';
+  };
+  const resolve = id => (id === 'auto' ? (darkQuery?.matches ? 'night' : 'linen') : id);
 
   function apply(id) {
-    document.documentElement.dataset.theme = id;
+    const theme = resolve(id);
+    document.documentElement.dataset.theme = theme;
     const meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) meta.content = THEMES.find(theme => theme.id === id).color;
+    if (meta) meta.content = THEMES.find(item => item.id === theme).color;
     document.querySelectorAll('.theme-swatch').forEach(button => {
       button.setAttribute('aria-pressed', String(button.dataset.themeValue === id));
     });
   }
 
-  apply(current());
-
-  window.matchMedia?.('(prefers-color-scheme: dark)').addEventListener?.('change', () => {
-    if (!valid(stored())) apply(fallback());
+  apply(choice());
+  darkQuery?.addEventListener?.('change', () => {
+    if (choice() === 'auto') apply('auto');
   });
 
   document.addEventListener('DOMContentLoaded', () => {
@@ -44,8 +51,12 @@
         if (event.pointerType !== 'mouse') picker.classList.toggle('open');
         return;
       }
-      try { localStorage.setItem(KEY, button.dataset.themeValue); } catch { /* Private mode: theme lasts for this page only. */ }
-      apply(button.dataset.themeValue);
+      const id = button.dataset.themeValue;
+      try {
+        if (id === 'auto') localStorage.removeItem(KEY);
+        else localStorage.setItem(KEY, id);
+      } catch { /* Private mode: theme lasts for this page only. */ }
+      apply(id);
       if (event.pointerType !== 'mouse') picker.classList.remove('open');
     });
     picker.addEventListener('pointerleave', event => {
@@ -54,6 +65,6 @@
     document.addEventListener('click', event => {
       if (!picker.contains(event.target)) picker.classList.remove('open');
     });
-    apply(current());
+    apply(choice());
   });
 })();
