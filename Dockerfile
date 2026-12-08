@@ -1,4 +1,4 @@
-FROM node:22.23.5-alpine3.25
+FROM node:26.14.0-alpine3.25
 
 ENV RECIPES_DIR=/recipes \
     IMAGE_CACHE_DIR=/image-cache \

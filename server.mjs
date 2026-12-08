@@ -528,13 +528,15 @@ function recipePathFromFileId(id) {
 function recipePathFromUrlId(id) {
   if (typeof id !== 'string' || !id || id.includes('\0')) return null;
 
-  // Build this lookup once, or refresh it when the recipe index is requested.
-  // Only IDs from the recipe inventory can be selected; the shared resolver
-  // then rechecks containment and symlinks before any file is read.
-  if (!recipeUrlLookup) {
+  // The lookup is refreshed when the recipe index is requested, and rebuilt
+  // here on a miss so recipes added since then still open. Only IDs from the
+  // recipe inventory can be selected; the shared resolver then rechecks
+  // containment and symlinks before any file is read.
+  const rebuild = () => {
     const fileIds = recipeInventory().map(([recipePath]) => path.relative(ROOT, recipePath).split(path.sep).join('/'));
     recipeUrlLookup = firstRecipeByUrlId(fileIds);
-  }
+  };
+  if (!recipeUrlLookup || !recipeUrlLookup.has(id)) rebuild();
   const fileId = recipeUrlLookup.get(id);
   return fileId ? recipePathFromFileId(fileId) : null;
 }
@@ -645,15 +647,21 @@ async function handleRequest(req, res) {
   send(res, 'Not found', 'text/plain; charset=utf-8', 404);
 }
 
-const server = createServer((req, res) => {
-  handleRequest(req, res).catch(error => {
-    // Keep stack traces in the container logs; don't reflect internal details to clients.
-    console.error(`Request failed: ${error?.stack || error}`);
-    if (!res.headersSent) send(res, 'Internal server error', 'text/plain; charset=utf-8', 500);
-    else res.destroy();
+/** Create the HTTP server. Configuration comes from the environment at import time. */
+export function createKitchenServer() {
+  return createServer((req, res) => {
+    handleRequest(req, res).catch(error => {
+      // Keep stack traces in the container logs; don't reflect internal details to clients.
+      console.error(`Request failed: ${error?.stack || error}`);
+      if (!res.headersSent) send(res, 'Internal server error', 'text/plain; charset=utf-8', 500);
+      else res.destroy();
+    });
   });
-});
+}
 
-server.listen(PORT, '0.0.0.0', () => {
-  console.log(`Cooklang Kitchen serving ${LIBRARY_ROOT} on :${PORT}; image cache ${IMAGE_CACHE_DIR}; recipe cache ${RECIPE_CACHE_DIR}`);
-});
+// Listen only when run directly, so tests can import the server.
+if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  createKitchenServer().listen(PORT, '0.0.0.0', () => {
+    console.log(`Cooklang Kitchen serving ${LIBRARY_ROOT} on :${PORT}; image cache ${IMAGE_CACHE_DIR}; recipe cache ${RECIPE_CACHE_DIR}`);
+  });
+}

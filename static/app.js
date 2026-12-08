@@ -174,7 +174,7 @@ function inlineItemMarkup(recipe,item){
     const timer=ast.timers[item.index];
     return `<span class="inline-timer">${icon('clock')} ${esc([timer.name,display.timerQuantities[item.index]].filter(Boolean).join(' '))}</span>`;
   }
-  if(item.type==='inlineQuantity')return esc(display.inlineQuantities[item.index]);
+  if(item.type==='inlineQuantity')return `<span class="inline-quantity">${esc(display.inlineQuantities[item.index])}</span>`;
   return '';
 }
 function stepItemsMarkup(recipe,items){return items.map(item=>inlineItemMarkup(recipe,item)).join('');}

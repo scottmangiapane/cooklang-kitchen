@@ -1158,6 +1158,12 @@ body {
   font-weight: 600;
 }
 
+.inline-quantity {
+  color: var(--ink);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
 .inline-preparation {
   color: var(--muted);
 }
