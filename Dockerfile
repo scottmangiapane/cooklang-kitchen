@@ -13,6 +13,7 @@ RUN npm ci --omit=dev --no-audit --no-fund \
 
 COPY server.mjs path-security.mjs recipe-urls.mjs ./
 COPY static ./static
+COPY samples ./samples
 
 EXPOSE 8080
 USER node

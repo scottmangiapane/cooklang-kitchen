@@ -26,7 +26,10 @@ const resolveRoot = value => {
   try { return fs.realpathSync(value); }
   catch { return path.resolve(value); }
 };
-const ROOT = resolveRoot(process.env.RECIPES_DIR || '/recipes');
+const LIBRARY_ROOT = resolveRoot(process.env.RECIPES_DIR || '/recipes');
+// Bundled sample recipes stand in for an empty library so new users have something to explore.
+const SAMPLES_ROOT = resolveRoot(path.join(APP_DIR, 'samples'));
+let ROOT = LIBRARY_ROOT;
 const WEB = path.join(APP_DIR, 'static');
 const WEB_ROOT = resolveRoot(WEB);
 const IMAGE_CACHE_DIR = path.resolve(process.env.IMAGE_CACHE_DIR || '/image-cache');
@@ -37,7 +40,7 @@ const MAX_RECIPE_BYTES = 5 * 1024 * 1024;
 const MAX_IMAGE_BYTES = 25 * 1024 * 1024;
 const MAX_IMAGE_PIXELS = 40_000_000;
 const RECIPE_SUFFIXES = ['.cook.txt', '.cook', '.txt'];
-const RECIPE_CACHE_VERSION = 11;
+const RECIPE_CACHE_VERSION = 12;
 const IMAGE_SIZES = { card: { width: 800, height: 560 }, detail: { width: 1440, height: 1200 } };
 const IMAGE_MIMES = {
   '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png',
@@ -75,7 +78,7 @@ function recipeAst(recipe) {
 
 const STANDARD_METADATA_FIELDS = [
   ['title', 'title'],
-  ['description', 'description', ['introduction']],
+  ['description', 'description'],
   ['tags', 'tags', ['tag']],
   ['author', 'author'],
   ['source', 'source'],
@@ -410,8 +413,36 @@ function parseRecipe(recipePath, scale = 1) {
   return refreshPhotoFields(entry.recipe, recipePath);
 }
 
+function isDirectory(directory) {
+  try { return fs.statSync(directory).isDirectory(); }
+  catch { return false; }
+}
+
+function libraryHasRecipes(directory = LIBRARY_ROOT) {
+  let entries;
+  try { entries = fs.readdirSync(directory, { withFileTypes: true }); }
+  catch { return false; }
+  return entries.some(entry => {
+    const candidate = path.join(directory, entry.name);
+    if (entry.isDirectory()) return libraryHasRecipes(candidate);
+    if (!entry.isFile() || !RECIPE_SUFFIXES.some(suffix => entry.name.toLowerCase().endsWith(suffix))) return false;
+    const safe = resolveExistingWithin(LIBRARY_ROOT, candidate);
+    return Boolean(safe && isRecipeFile(safe));
+  });
+}
+
+// Serve the user's library, or the bundled samples while it has no recipes.
+// Switching roots drops lookups and parsed entries that belong to the other one.
+function selectRoot() {
+  const next = !libraryHasRecipes() && isDirectory(SAMPLES_ROOT) ? SAMPLES_ROOT : LIBRARY_ROOT;
+  if (next === ROOT) return;
+  ROOT = next;
+  recipeUrlLookup = null;
+  parsedRecipes.clear();
+}
+
 function recipeInventory() {
-  if (!fs.existsSync(ROOT) || !fs.statSync(ROOT).isDirectory()) return [];
+  if (!isDirectory(ROOT)) return [];
   const found = [];
   const walk = directory => {
     let entries;
@@ -433,7 +464,7 @@ function recipeInventory() {
 }
 
 function loadRecipeLibrary() {
-  if (!fs.existsSync(ROOT) || !fs.statSync(ROOT).isDirectory()) return [];
+  if (!isDirectory(ROOT)) return [];
   const inventory = recipeInventory();
   const activeIds = new Set(inventory.map(([recipePath]) => path.relative(ROOT, recipePath).split(path.sep).join('/')));
   for (const relativeId of parsedRecipes.keys()) {
@@ -545,8 +576,10 @@ async function handleRequest(req, res) {
     return;
   }
 
+  if (pathname.startsWith('/api/')) selectRoot();
+
   if (pathname === '/api/recipes') {
-    sendJson(res, { recipes: listRecipes(), directory_ok: fs.existsSync(ROOT) && fs.statSync(ROOT).isDirectory() });
+    sendJson(res, { recipes: listRecipes(), directory_ok: isDirectory(LIBRARY_ROOT), samples: ROOT === SAMPLES_ROOT });
     return;
   }
 
@@ -627,5 +660,5 @@ const server = createServer((req, res) => {
 });
 
 server.listen(PORT, '0.0.0.0', () => {
-  console.log(`Cooklang Kitchen serving ${ROOT} on :${PORT}; image cache ${IMAGE_CACHE_DIR}; recipe cache ${RECIPE_CACHE_DIR}`);
+  console.log(`Cooklang Kitchen serving ${LIBRARY_ROOT} on :${PORT}; image cache ${IMAGE_CACHE_DIR}; recipe cache ${RECIPE_CACHE_DIR}`);
 });

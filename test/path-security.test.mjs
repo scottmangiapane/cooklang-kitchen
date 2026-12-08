@@ -11,7 +11,9 @@ let root;
 let outside;
 
 test.before(() => {
-  sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'cooklang-path-security-'));
+  // The resolver returns canonical paths, so canonicalize the sandbox too
+  // (on macOS, os.tmpdir() is under /var, a symlink to /private/var).
+  sandbox = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'cooklang-path-security-')));
   root = path.join(sandbox, 'recipes');
   outside = path.join(sandbox, 'outside');
   fs.mkdirSync(path.join(root, 'nested'), { recursive: true });
@@ -64,6 +66,14 @@ test('canonicalizes an internal symbolic link and rejects oversized files', () =
   const link = path.join(root, 'internal-link.cook');
   if (fs.existsSync(link)) assert.equal(resolveRecipeId(root, 'internal-link.cook', suffixes, 1024), path.join(root, 'safe.cook'));
   assert.equal(resolveRecipeId(root, 'safe.cook', suffixes, 1), null);
+});
+
+test('accepts a recipe root reached through a symbolic link', () => {
+  const linkedRoot = path.join(sandbox, 'linked-recipes');
+  try { fs.symlinkSync(root, linkedRoot); }
+  catch (error) { if (error.code === 'EPERM' || error.code === 'EACCES') return; throw error; }
+  assert.equal(resolveRecipeId(linkedRoot, 'safe.cook', suffixes, 1024), path.join(root, 'safe.cook'));
+  assert.equal(resolveRecipeId(linkedRoot, '../outside/secret.txt', suffixes, 1024), null);
 });
 
 test('generic confined resolver checks lexical and canonical containment', () => {

@@ -1,5 +1,6 @@
 const app = document.getElementById('app');
 let recipeCache = [];
+let showingSamples = false;
 let currentRecipe = null;
 let baseServings = 2;
 let selectedServings = 2;
@@ -43,6 +44,7 @@ async function loadIndex(){
     if(!response.ok) throw new Error('HTTP '+response.status);
     const data=await response.json();
     recipeCache=data.recipes||[];
+    showingSamples=data.samples===true;
     renderHome('', data.directory_ok);
   }catch(e){
     app.innerHTML=`<div class="error-banner">Couldn't load the recipe library (${esc(e.message)}).</div><button class="retry-button" id="retry-connection" type="button">Try again</button>`;
@@ -56,7 +58,8 @@ function renderHome(query='', directoryOk=true){
   recipes.sort((a,b)=>a.title.localeCompare(b.title,undefined,{sensitivity:'base'}));
   app.innerHTML=`
     ${!directoryOk?'<div class="error-banner">The configured recipes folder is not available inside the container. Verify the bind mount in compose.yaml.</div>':''}
-    <section class="hero"><div><p class="eyebrow">Your recipe library</p><h1>Recipes</h1></div><div class="hero-count"><span class="count-number">${recipeCache.length}</span><span class="count-label">${recipeCache.length===1?'recipe':'recipes'}</span></div></section>
+    ${showingSamples?'<div class="sample-banner"><strong>These are sample recipes.</strong> Add your own .cook or .txt files to the Recipes folder and they\'ll replace the samples.</div>':''}
+    <section class="hero"><div><p class="eyebrow">${showingSamples?'Sample library':'Your recipe library'}</p><h1>Recipes</h1></div><div class="hero-count"><span class="count-number">${recipeCache.length}</span><span class="count-label">${recipeCache.length===1?'recipe':'recipes'}</span></div></section>
     <div class="search-wrap">${icon('search','search-icon')}<input class="search" id="recipe-search" type="search" placeholder="Search recipes or tags…" value="${esc(query)}" autocomplete="off" aria-label="Search recipes"><span class="shortcut" title="Press / to focus search" aria-label="Keyboard shortcut: press slash to search">/</span></div>
     <div class="toolbar"><span class="results-label" id="results-count">${recipes.length} ${recipes.length===1?'recipe':'recipes'}${q?' found':''}</span></div>
     ${recipes.length?`<div class="recipe-grid">${recipes.map((r,i)=>{
@@ -73,7 +76,7 @@ function renderHome(query='', directoryOk=true){
 }
 
 function recipeAst(recipe){return recipe.recipe;}
-const HIDDEN_METADATA_KEYS = new Set(['title','tags','servings','serves','yield']);
+const HIDDEN_METADATA_KEYS = new Set(['title','description','tags','servings','serves','yield']);
 const PHOTO_METADATA_KEYS = new Set(['photo','image','images','picture','pictures']);
 const normalizedMetadataKey = key => String(key).trim().toLowerCase().replace(/[_-]+/g,' ');
 
@@ -260,9 +263,11 @@ function renderRecipe(recipe=currentRecipe,reset=false){
       stepsMarkup+=`<article class="step"><div class="step-number">${String(stepNumber).padStart(2,'0')}</div><div class="step-body"><p>${markup}</p>${content.type==='step'?ingredientTagMarkup(recipe,content):''}</div></article>`;
     }
   }
+  const description=typeof meta.description==='string'?meta.description.trim():'';
+  const descriptionMarkup=description?`<p class="recipe-description">${esc(description)}</p>`:'';
   const tagsMarkup=tags.length?`<div class="recipe-tags">${tagMarkup(tags)}</div>`:'';
   app.innerHTML=`
-    <section class="recipe-header ${recipe.photo_available?'has-photo':''}"><div class="recipe-header-copy"><h1 class="recipe-title">${esc(title)}</h1>${tagsMarkup}<div class="recipe-deck"><span class="meta-pill">${icon('forkKnife')} <b>${ingredientCount}</b> ingredients</span><span class="meta-pill">${icon('list')} <b>${stepNumber}</b> steps</span></div>${metadataCards(meta,recipe.photo_available)}</div>${photo?`<div class="recipe-photo-frame">${photo}</div>`:''}</section>
+    <section class="recipe-header ${recipe.photo_available?'has-photo':''}"><div class="recipe-header-copy"><h1 class="recipe-title">${esc(title)}</h1>${descriptionMarkup}${tagsMarkup}<div class="recipe-deck"><span class="meta-pill">${icon('forkKnife')} <b>${ingredientCount}</b> ingredients</span><span class="meta-pill">${icon('list')} <b>${stepNumber}</b> steps</span></div>${metadataCards(meta,recipe.photo_available)}</div>${photo?`<div class="recipe-photo-frame">${photo}</div>`:''}</section>
     <div class="detail-layout"><aside class="ingredients-column"><section class="side-section"><div class="serving-row">${renderServingControl()}</div><h2 class="section-heading">Ingredients <span>(${ingredientCount})</span></h2>${renderIngredientSections(ingredientSections)}</section><section class="side-section"><h2 class="section-heading">${icon('cookingPot')} Cookware</h2>${renderComponents(cookware,'cookware')}</section></aside><section class="instructions"><h2 class="section-heading instruction-heading">${icon('list')} Method</h2>${stepsMarkup||'<p class="empty-list">No instruction steps were detected. The original file is available below.</p>'}</section></div>
     <details class="raw-toggle"><summary>View original Cooklang source</summary><pre id="raw-source"></pre></details>`;
   document.getElementById('raw-source').textContent=recipe.source;

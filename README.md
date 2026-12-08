@@ -18,7 +18,7 @@
 
 Cooklang syntax is parsed by the official `@cooklang/cooklang` WASM bindings to `cooklang-rs`. The viewer uses the full parsed recipe returned by `Parser.parse()` for sections, components, quantities, metadata, and scaling. It also asks `Parser.parse_ast()` for the official source-structure AST because the full recipe model currently represents both plain text and note blocks as text content. The server uses the AST only to annotate the corresponding full-parse content items as `textBlock`, so the UI can consume one unified section/content structure. Cooklang syntax is never parsed by application-specific rules.
 
-Metadata is assembled once on the server from the parser's raw metadata map and interpreted standard fields. Arbitrary custom key/value pairs are supported; there is no frontend allowlist. The metadata table omits fields already represented elsewhere on the page (title, tags, and servings aliases), and hides photo-path metadata when a recipe photo is actually displayed. Time values stay in their source-readable form rather than being reinterpreted for display.
+Metadata is assembled once on the server from the parser's raw metadata map and interpreted standard fields. Arbitrary custom key/value pairs are supported; there is no frontend allowlist. The recipe `description` appears as an introductory paragraph under the title. The metadata table omits fields already represented elsewhere on the page (title, description, tags, and servings aliases), and hides photo-path metadata when a recipe photo is actually displayed. Time values stay in their source-readable form rather than being reinterpreted for display.
 
 ## Screenshots
 
@@ -27,7 +27,7 @@ Metadata is assembled once on the server from the parser's raw metadata map and 
 
 ## Run it
 
-1. Put recipe files in `./recipes`. Files ending in `.cook`, `.txt`, and `.cook.txt` are supported.
+1. Put recipe files in `./recipes`. Files ending in `.cook`, `.txt`, and `.cook.txt` are supported. Until the folder has a recipe, the app shows a few bundled sample recipes from `./samples` so you can try it out; they step aside as soon as you add your own.
 2. Start the app:
 
    ```sh
