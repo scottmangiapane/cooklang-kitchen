@@ -11,7 +11,7 @@ RUN npm ci --omit=dev --no-audit --no-fund \
     && mkdir -p /image-cache /recipe-cache \
     && chown -R node:node /app /image-cache /recipe-cache
 
-COPY server.mjs path-security.mjs recipe-urls.mjs ./
+COPY server.mjs path-security.mjs recipe-parser.mjs recipe-urls.mjs ./
 COPY static ./static
 COPY samples ./samples
 

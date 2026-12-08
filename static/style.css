@@ -1118,6 +1118,12 @@ body {
   border-bottom: 0;
 }
 
+/* Divide consecutive steps only. Notes and section headings bring their own edges. */
+.step:not(:has(+ .step)) {
+  border-bottom: 0;
+  margin-bottom: 0;
+}
+
 .step-number {
   font-family: var(--serif);
   font-weight: 500;

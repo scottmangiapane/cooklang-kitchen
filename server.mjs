@@ -7,8 +7,8 @@ import { fileURLToPath } from 'node:url';
 import sharp from 'sharp';
 import { resolveExistingWithin, resolveRecipeId } from './path-security.mjs';
 import { firstRecipeByUrlId, recipeUrlId } from './recipe-urls.mjs';
+import { createRecipeParser } from './recipe-parser.mjs';
 import {
-  Parser,
   ingredient_display_name,
   ingredient_should_be_listed,
   ingredient_is_optional,
@@ -19,7 +19,7 @@ import {
   grouped_quantity_display,
 } from '@cooklang/cooklang';
 
-const parser = new Parser();
+const parser = createRecipeParser();
 
 const APP_DIR = path.dirname(fileURLToPath(import.meta.url));
 const resolveRoot = value => {
@@ -40,7 +40,7 @@ const MAX_RECIPE_BYTES = 5 * 1024 * 1024;
 const MAX_IMAGE_BYTES = 25 * 1024 * 1024;
 const MAX_IMAGE_PIXELS = 40_000_000;
 const RECIPE_SUFFIXES = ['.cook.txt', '.cook', '.txt'];
-const RECIPE_CACHE_VERSION = 12;
+const RECIPE_CACHE_VERSION = 13;
 const IMAGE_SIZES = { card: { width: 800, height: 560 }, detail: { width: 1440, height: 1200 } };
 const IMAGE_MIMES = {
   '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png',
