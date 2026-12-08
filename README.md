@@ -12,6 +12,7 @@
 - Scale ingredient quantities with the serving controls, including instruction-step tags and section-grouped sidebar ingredients.
 - Use clean, extensionless recipe URLs while keeping the original recipe filenames unchanged.
 - Cache recipe data and optimized photos for faster browsing.
+- Pick a color theme, or leave it on Auto to follow your system's light or dark mode. Your choice is remembered per browser.
 
 ## Parsing and rendering
 
