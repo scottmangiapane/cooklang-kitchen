@@ -16,9 +16,9 @@
 
 ## Parsing and rendering
 
-Cooklang syntax is parsed by the official `@cooklang/cooklang` WASM bindings to `cooklang-rs`. The viewer uses the full parsed recipe returned by `Parser.parse()` for sections, components, quantities, metadata, and scaling. It also asks `Parser.parse_ast()` for the official source-structure AST because the full recipe model currently represents both plain text and note blocks as text content. The server uses the AST only to annotate the corresponding full-parse content items as `textBlock`, so the UI can consume one unified section/content structure. Cooklang syntax is never parsed by application-specific rules. The parser's inline-quantities extension is turned off, so amounts written in plain step text, such as oven temperatures, appear exactly as written.
+Cooklang syntax is parsed by the official `@cooklang/cooklang` WASM bindings to `cooklang-rs`. The viewer uses the full parsed recipe returned by `Parser.parse()` for sections, components, quantities, metadata, and scaling. It also asks `Parser.parse_ast()` for the official source-structure AST because the full recipe model currently represents both plain text and note blocks as text content. The server uses the AST only to annotate the corresponding full-parse content items as `textBlock`, so the UI can consume one unified section/content structure. Cooklang syntax is never parsed by application-specific rules.
 
-Metadata is assembled once on the server from the parser's raw metadata map and interpreted standard fields. Arbitrary custom key/value pairs are supported; there is no frontend allowlist. The recipe `description` appears as an introductory paragraph under the title. The metadata table omits fields already represented elsewhere on the page (title, description, tags, and servings aliases), and hides photo-path metadata when a recipe photo is actually displayed. Time values stay in their source-readable form rather than being reinterpreted for display.
+Metadata is assembled once on the server from the parser's raw metadata map and interpreted standard fields. Only keys the parser interprets get special treatment; other spellings listed in the Cooklang conventions, such as `serves`, `yield`, `category`, or `introduction`, appear as ordinary fields. Arbitrary custom key/value pairs are supported; there is no frontend allowlist. The recipe `description` appears as an introductory paragraph under the title. The metadata table omits fields already represented elsewhere on the page (title, description, tags, and servings), and hides the `image` path when a recipe photo is actually displayed. Time values stay in their source-readable form rather than being reinterpreted for display.
 
 ## Screenshots
 
@@ -59,7 +59,7 @@ docker compose down
 
 ## Recipes and photos
 
-The app supports Cooklang recipes with YAML front matter, sections, notes, ingredients, cookware, and timers. Photos are optional: put an image beside a recipe with the same base name, or set `photo:`, `image:`, `images:`, `picture:`, or `pictures:` to a relative path in front matter. JPG, PNG, WebP, AVIF, and GIF are supported. Recipe files are limited to 5 MiB and photo files to 25 MiB; image decoding is limited to 40 megapixels to reduce resource-exhaustion risk.
+The app supports Cooklang recipes with YAML front matter, sections, notes, ingredients, cookware, and timers. Photos are optional: put an image beside a recipe with the same base name, or set `image:` to a relative path in front matter. JPG, PNG, WebP, AVIF, and GIF are supported. Recipe files are limited to 5 MiB and photo files to 25 MiB; image decoding is limited to 40 megapixels to reduce resource-exhaustion risk.
 
 Recipe links omit the supported `.cook`, `.txt`, and `.cook.txt` filename suffixes. If two files map to the same extensionless URL, the first one in the sorted recipe inventory is shown.
 

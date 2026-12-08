@@ -8,7 +8,7 @@
     "test": "node --test"
   },
   "dependencies": {
-    "@cooklang/cooklang": "0.19.1",
-    "sharp": "^0.35.5"
+    "@cooklang/cooklang": "0.23.0",
+    "sharp": "^0.35.6"
   }
 }

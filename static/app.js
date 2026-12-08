@@ -75,10 +75,8 @@ function renderHome(query='', directoryOk=true){
   });
 }
 
-function recipeAst(recipe){return recipe.recipe;}
-const HIDDEN_METADATA_KEYS = new Set(['title','description','tags','servings','serves','yield']);
-const PHOTO_METADATA_KEYS = new Set(['photo','image','images','picture','pictures']);
-const normalizedMetadataKey = key => String(key).trim().toLowerCase().replace(/[_-]+/g,' ');
+// Keys shown elsewhere on the page. Keys match the parser's spelling exactly.
+const HIDDEN_METADATA_KEYS = new Set(['title','description','tags','servings']);
 
 // Metadata normalization is owned by the server; the browser only renders it.
 function recipeMetadata(recipe){
@@ -91,17 +89,15 @@ function recipeTags(meta){
   return tags.map(tag=>String(tag).trim()).filter(Boolean);
 }
 function metadataCards(meta,photoAvailable=false){
-  const items=Object.entries(meta).map(([key,value])=>({key:prettyKey(key),value:human(value),normalizedKey:normalizedMetadataKey(key)}))
-    .filter(item=>!HIDDEN_METADATA_KEYS.has(item.normalizedKey)
-      && !(photoAvailable&&PHOTO_METADATA_KEYS.has(item.normalizedKey))
-      && item.value.trim());
+  const items=Object.entries(meta)
+    .filter(([key])=>!HIDDEN_METADATA_KEYS.has(key)&&!(photoAvailable&&key==='image'))
+    .map(([key,value])=>({key:prettyKey(key),value:human(value)}))
+    .filter(item=>item.value.trim());
   if(!items.length)return '';
   return `<div class="metadata-table">${items.map(({key,value})=>`<div class="metadata-item"><span class="metadata-key">${esc(key)}</span><div class="metadata-value">${esc(value)}</div></div>`).join('')}</div>`;
 }
-function astSections(ast){return ast.sections;}
-function contentItems(content){return content.value.items;}
 function sidebarIngredients(recipe){
-  const ast=recipeAst(recipe),display=recipe.display;
+  const ast=recipe.recipe,display=recipe.display;
   const groupedByIndex=new Map(display.groupedIngredients.map(item=>[item.index,item]));
   // Grouped quantities include all references, so show each ingredient once at its first use.
   const assigned=new Set();
@@ -153,8 +149,8 @@ function renderIngredientSections(sections){
   return sections.map((section,index)=>`<div class="ingredient-group">${section.name?`<h3 class="ingredient-section-heading">${esc(section.name)}</h3>`:''}${renderComponents(section.items,'ingredient',index)}</div>`).join('');
 }
 function ingredientTagMarkup(recipe,content){
-  const ast=recipeAst(recipe),display=recipe.display;
-  const mentions=contentItems(content).filter(item=>item.type==='ingredient'&&display.ingredientListed[item.index])
+  const ast=recipe.recipe,display=recipe.display;
+  const mentions=content.value.items.filter(item=>item.type==='ingredient'&&display.ingredientListed[item.index])
     .map(reference=>({reference,ingredient:ast.ingredients[reference.index]}));
   if(!mentions.length)return '';
   return `<div class="step-ingredients" aria-label="Ingredients used in this step">${mentions.map(({reference,ingredient})=>{
@@ -163,7 +159,7 @@ function ingredientTagMarkup(recipe,content){
   }).join('')}</div>`;
 }
 function inlineItemMarkup(recipe,item){
-  const ast=recipeAst(recipe),display=recipe.display;
+  const ast=recipe.recipe,display=recipe.display;
   if(item.type==='text')return esc(item.value).replace(/\n/g,'<br>');
   if(item.type==='ingredient'){
     const ingredient=ast.ingredients[item.index];
@@ -184,7 +180,7 @@ function inlineItemMarkup(recipe,item){
 function stepItemsMarkup(recipe,items){return items.map(item=>inlineItemMarkup(recipe,item)).join('');}
 function contentTextMarkup(recipe,content){
   if(content.type==='text')return esc(content.value).replace(/\n/g,'<br>');
-  if(content.type==='step')return stepItemsMarkup(recipe,contentItems(content));
+  if(content.type==='step')return stepItemsMarkup(recipe,content.value.items);
   return '';
 }
 function noteMarkup(texts){
@@ -198,11 +194,9 @@ function renderServingControl(){
   return `<div class="serving-control"><div class="serving-copy"><span class="serving-label">Servings</span><span class="serving-current">${esc(label)}</span><span class="serving-helper">${helper}</span></div><div class="serving-stepper"><button type="button" id="serving-minus" aria-label="Decrease servings" ${selectedServings<=1?'disabled':''}>${icon('minus')}</button><output id="serving-count" aria-live="polite">${selectedServings}</output><button type="button" id="serving-plus" aria-label="Increase servings" ${selectedServings>=100?'disabled':''}>${icon('plus')}</button></div></div>`;
 }
 function servingStateFor(meta){
-  const value=meta.servings??meta.serves??meta.yield;
-  const label=human(value).trim();
-  const numericValue=typeof value==='number'?value:Number.parseFloat(label);
-  const servings=numericValue;
-  if(value!==undefined&&value!==null&&String(value).trim()!==''&&Number.isFinite(servings)&&servings>0){
+  const label=human(meta.servings).trim();
+  const servings=typeof meta.servings==='number'?meta.servings:Number.parseFloat(label);
+  if(label&&Number.isFinite(servings)&&servings>0){
     originalServingLabel=label;
     declaredServings=true;
     baseServings=Math.max(1,Math.round(servings));
@@ -226,13 +220,13 @@ function renderRecipe(recipe=currentRecipe,reset=false){
   if(!currentRecipe)return;
   recipe=currentRecipe;
   if(recipe.parser_error){app.innerHTML=`<div class="error-banner">This recipe could not be parsed: ${esc(recipe.parser_error)}</div><details class="raw-toggle" open><summary>View original Cooklang source</summary><pre>${esc(recipe.source||'')}</pre></details>`;return;}
-  const ast=recipeAst(recipe),meta=recipeMetadata(recipe);
+  const ast=recipe.recipe,meta=recipeMetadata(recipe);
   if(reset){servingStateFor(meta);checkedIngredients=new Set();}
   const ingredientSections=sidebarIngredients(recipe),ingredients=ingredientSections.flatMap(section=>section.items),ingredientCount=ingredients.length,cookware=sidebarCookware(recipe);
   const title=String(meta.title||recipe.id.replace(/\.cook(?:\.txt)?$|\.txt$/i,'').replace(/[_-]/g,' ')||'Untitled recipe');
   const tags=recipeTags(meta),photo=recipe.photo_available?`<img class="recipe-photo" src="${esc(photoUrl(recipe.id,'detail',recipe.photo_version))}" alt="${esc(title)}" onerror="this.parentElement.classList.add('photo-missing');this.remove()">`:'';
   let stepNumber=0,currentSection='',stepsMarkup='';
-  for(const section of astSections(ast)){
+  for(const section of ast.sections){
     const sectionName=section.name||'';
     const notesOnly=sectionName.trim().toLocaleLowerCase()==='notes'
       &&section.content.length>0

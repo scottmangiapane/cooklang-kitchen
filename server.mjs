@@ -7,8 +7,8 @@ import { fileURLToPath } from 'node:url';
 import sharp from 'sharp';
 import { resolveExistingWithin, resolveRecipeId } from './path-security.mjs';
 import { firstRecipeByUrlId, recipeUrlId } from './recipe-urls.mjs';
-import { createRecipeParser } from './recipe-parser.mjs';
 import {
+  Parser,
   ingredient_display_name,
   ingredient_should_be_listed,
   ingredient_is_optional,
@@ -19,7 +19,7 @@ import {
   grouped_quantity_display,
 } from '@cooklang/cooklang';
 
-const parser = createRecipeParser();
+const parser = new Parser();
 
 const APP_DIR = path.dirname(fileURLToPath(import.meta.url));
 const resolveRoot = value => {
@@ -40,7 +40,7 @@ const MAX_RECIPE_BYTES = 5 * 1024 * 1024;
 const MAX_IMAGE_BYTES = 25 * 1024 * 1024;
 const MAX_IMAGE_PIXELS = 40_000_000;
 const RECIPE_SUFFIXES = ['.cook.txt', '.cook', '.txt'];
-const RECIPE_CACHE_VERSION = 13;
+const RECIPE_CACHE_VERSION = 15;
 const IMAGE_SIZES = { card: { width: 800, height: 560 }, detail: { width: 1440, height: 1200 } };
 const IMAGE_MIMES = {
   '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png',
@@ -72,22 +72,21 @@ function toJsonValue(value) {
   return String(value);
 }
 
-function recipeAst(recipe) {
-  return recipe?.recipe;
-}
-
+// Front-matter keys the parser interprets, and the parser field holding each
+// one's value. Only these spellings are standard: the parser decides, so other
+// spellings from the Cooklang conventions (serves, category, ...) stay custom.
 const STANDARD_METADATA_FIELDS = [
   ['title', 'title'],
   ['description', 'description'],
-  ['tags', 'tags', ['tag']],
+  ['tags', 'tags'],
   ['author', 'author'],
   ['source', 'source'],
-  ['course', 'course', ['category']],
-  ['servings', 'servings', ['serves', 'yield']],
+  ['course', 'course'],
+  ['servings', 'servings'],
   ['difficulty', 'difficulty'],
   ['cuisine', 'cuisine'],
   ['diet', 'diet'],
-  ['image', 'images', ['images', 'photo', 'picture', 'pictures']],
+  ['image', 'images'],
   ['locale', 'locale'],
 ];
 
@@ -108,11 +107,10 @@ function recipeMetadata(recipe) {
     ...custom,
   };
 
-  for (const [key, field, aliases = []] of STANDARD_METADATA_FIELDS) {
+  for (const [key, field] of STANDARD_METADATA_FIELDS) {
     const value = interpreted[field];
     if (value === undefined || value === null) continue;
     metadata[key] = value;
-    for (const alias of aliases) delete metadata[alias];
   }
 
   // Keep source-formatted time values (e.g. "20 minutes") from raw metadata.
@@ -210,8 +208,7 @@ function isRecipeFile(recipePath) {
 }
 
 function recipePhotoPath(recipePath, metadata = {}) {
-  const imageValues = ['photo', 'image', 'images', 'picture', 'pictures']
-    .flatMap(key => Array.isArray(metadata?.[key]) ? metadata[key] : [metadata?.[key]]);
+  const imageValues = Array.isArray(metadata?.image) ? metadata.image : [metadata?.image];
   for (const value of imageValues) {
     if (typeof value !== 'string' || !value.trim() || path.isAbsolute(value.trim())) continue;
     const found = safeExistingPath(path.resolve(path.dirname(recipePath), value.trim()));
@@ -348,13 +345,11 @@ function parseRecipeSource(recipePath, source, scale = 1) {
     throw new Error('The official Cooklang parser returned an unexpected recipe structure.');
   }
 
-  const syntaxAst = parseOfficialAst(source);
-  annotateTextBlocksFromAst(syntaxAst, payload.recipe);
+  annotateTextBlocksFromAst(parseOfficialAst(source), payload.recipe);
 
   const recipe = {
     ...payload,
     display: recipeDisplayHelpers(parsed),
-    syntax_ast: syntaxAst,
     id: relativeId,
     url_id: recipeUrlId(relativeId),
     source,
