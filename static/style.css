@@ -892,6 +892,7 @@ body {
 
 .serving-copy {
   display: flex;
+  flex: 1;
   flex-direction: column;
   min-width: 0;
   line-height: 1.35;
@@ -910,6 +911,8 @@ body {
   font-weight: 500;
   color: var(--ink);
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .serving-helper {
@@ -923,6 +926,7 @@ body {
 
 .serving-stepper {
   display: flex;
+  flex-shrink: 0;
   align-items: center;
   gap: 4px;
   padding: 3px;
@@ -945,11 +949,11 @@ body {
   transition: background .15s;
 }
 
-.serving-stepper button:hover:not(:disabled) {
+.serving-stepper button:hover:not([aria-disabled="true"]) {
   background: var(--green2);
 }
 
-.serving-stepper button:disabled {
+.serving-stepper button[aria-disabled="true"] {
   opacity: .3;
   cursor: not-allowed;
 }
@@ -980,10 +984,6 @@ body {
   font-size: 17px;
   font-weight: 500;
   color: var(--terra);
-}
-
-.ingredient-group:first-child .ingredient-section-heading {
-  margin-top: 0;
 }
 
 .ingredient-list li {
@@ -1364,6 +1364,11 @@ summary:focus-visible {
   outline-offset: 3px;
 }
 
+/* Headings take focus after a route change (see focusHeading); no ring for that. */
+h1[tabindex="-1"]:focus {
+  outline: none;
+}
+
 .recipe-card:focus-visible {
   outline-offset: 4px;
   border-radius: var(--radius);
@@ -1412,7 +1417,7 @@ summary:focus-visible {
   }
 
   .detail-layout {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0,1fr);
     gap: 36px;
   }
 
@@ -1488,7 +1493,7 @@ summary:focus-visible {
   }
 
   .ingredients-column {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0,1fr);
     padding: 20px 18px 6px;
     gap: 0;
   }

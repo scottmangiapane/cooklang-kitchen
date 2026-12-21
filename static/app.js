@@ -7,6 +7,13 @@ let selectedServings = 2;
 let declaredServings = false;
 let originalServingLabel = '';
 let checkedIngredients = new Set();
+let directoryOk = true;
+const homeState = {query:'', scrollY:0};
+// Each route change and servings request takes a new number; a response for an older one is dropped.
+let navigation = 0;
+let scaleRequest = 0;
+let appliedServings = 2;
+const SITE_TITLE = 'Cooklang Kitchen';
 
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const prettyKey = k => String(k).replace(/([a-z0-9])([A-Z])/g,'$1 $2').replace(/[_-]+/g,' ').replace(/\s+/g,' ').trim().replace(/\b\w/g, c=>c.toUpperCase());
@@ -19,12 +26,16 @@ const human = v => {
   }
   return String(v ?? '');
 };
-const icon = (name, cls='') => window.kitchenIcon ? window.kitchenIcon(name, cls) : '';
+const icon = (name, cls='') => window.kitchenIcon(name, cls);
+const loadingMarkup = label => `<div class="loading" role="status"><span class="spinner"></span> ${label}</div>`;
+const failureMarkup = message => `<div class="error-banner">${esc(message)}</div><button class="retry-button" type="button" data-action="retry">Try again</button>`;
+const encodePath = id => id.split('/').map(encodeURIComponent).join('/');
 function recipeUrl(id){ return '#/recipe/' + encodeURIComponent(id); }
+function recipeApiUrl(id){ return '/api/recipes/' + encodePath(id); }
 function photoUrl(id, size='detail', version=''){
   const query = new URLSearchParams({size});
   if(version) query.set('v', version);
-  return '/api/photos/' + id.split('/').map(encodeURIComponent).join('/') + '?' + query.toString();
+  return '/api/photos/' + encodePath(id) + '?' + query.toString();
 }
 async function readApiJson(response, fallbackMessage){
   let data=null;
@@ -38,42 +49,58 @@ const TONES=4;
 function toneFor(text){let h=0;for(const c of String(text))h=(h*31+c.codePointAt(0))>>>0;return h%TONES;}
 function monogram(title){const ch=[...String(title).trim()].find(c=>/\p{L}|\p{N}/u.test(c));return ch?ch.toLocaleUpperCase():'•';}
 
-async function loadIndex(){
-  app.innerHTML='<div class="loading"><span class="spinner"></span> Loading recipes…</div>';
+async function loadIndex(nav, focus){
+  document.title=SITE_TITLE;
+  const cached=recipeCache.length>0;
+  if(cached){renderHome();window.scrollTo(0,homeState.scrollY);if(focus)focusHeading();}
+  else app.innerHTML=loadingMarkup('Loading recipes…');
   try{
-    const response=await fetch('/api/recipes',{cache:'no-store'});
-    if(!response.ok) throw new Error('HTTP '+response.status);
-    const data=await response.json();
-    recipeCache=data.recipes||[];
-    showingSamples=data.samples===true;
-    renderHome('', data.directory_ok);
+    const data=await readApiJson(await fetch('/api/recipes',{cache:'no-store'}),'The library could not be read.');
+    if(nav!==navigation) return;
+    const recipes=data.recipes||[], samples=data.samples===true, dirOk=data.directory_ok!==false;
+    const bannersChanged=samples!==showingSamples||dirOk!==directoryOk;
+    const recipesChanged=JSON.stringify(recipes)!==JSON.stringify(recipeCache);
+    recipeCache=recipes; showingSamples=samples; directoryOk=dirOk;
+    if(!cached||bannersChanged)renderHome();
+    else if(recipesChanged)updateHome();
+    if(!cached&&focus)focusHeading();
   }catch(e){
-    app.innerHTML=`<div class="error-banner">Couldn't load the recipe library (${esc(e.message)}).</div><button class="retry-button" id="retry-connection" type="button">Try again</button>`;
-    document.getElementById('retry-connection')?.addEventListener('click', loadIndex);
+    if(nav!==navigation||cached) return;
+    app.innerHTML=failureMarkup(`Couldn't load the recipe library. ${e.message}`);
   }
 }
 
-function renderHome(query='', directoryOk=true){
-  const q=query.trim().toLocaleLowerCase();
-  const recipes=recipeCache.filter(r=>!q || r.title.toLocaleLowerCase().includes(q) || (r.tags||[]).some(t=>t.toLocaleLowerCase().includes(q)) || r.id.toLocaleLowerCase().includes(q));
-  recipes.sort((a,b)=>a.title.localeCompare(b.title,undefined,{sensitivity:'base'}));
+function renderHome(){
   app.innerHTML=`
     ${!directoryOk?'<div class="error-banner">The configured recipes folder is not available inside the container. Verify the bind mount in compose.yaml.</div>':''}
     ${showingSamples?'<div class="sample-banner"><strong>These are sample recipes.</strong> Add your own .cook or .txt files to the Recipes folder and they\'ll replace the samples.</div>':''}
-    <section class="hero"><div><p class="eyebrow">${showingSamples?'Sample library':'Your recipe library'}</p><h1>Recipes</h1></div><div class="hero-count"><span class="count-number">${recipeCache.length}</span><span class="count-label">${recipeCache.length===1?'recipe':'recipes'}</span></div></section>
-    <div class="search-wrap">${icon('search','search-icon')}<input class="search" id="recipe-search" type="search" placeholder="Search recipes or tags…" value="${esc(query)}" autocomplete="off" aria-label="Search recipes"><span class="shortcut" title="Press / to focus search" aria-label="Keyboard shortcut: press slash to search">/</span></div>
-    <div class="toolbar"><span class="results-label" id="results-count">${recipes.length} ${recipes.length===1?'recipe':'recipes'}${q?' found':''}</span></div>
-    ${recipes.length?`<div class="recipe-grid">${recipes.map((r,i)=>{
-      const photo = r.photo_available ? `<img class="card-photo" src="${esc(photoUrl(r.id,'card',r.photo_version))}" alt="" loading="lazy" decoding="async" onerror="this.remove()">` : '';
-      return `<a class="recipe-card" href="${recipeUrl(r.url_id)}"><div class="card-media tone-${toneFor(r.title)}"><span class="card-monogram" aria-hidden="true">${esc(monogram(r.title))}</span>${photo}</div><h2 class="card-title">${esc(r.title)}</h2><div class="tag-row">${tagMarkup(r.tags,4)}</div><div class="card-footer"><span>${icon('forkKnife')} ${r.ingredient_count||0} ingredients</span><span>${icon('list')} ${r.step_count||0} steps</span></div></a>`;
-    }).join('')}</div>`:`<div class="empty"><strong>${recipeCache.length?'No matching recipes':'No recipes found'}</strong><span>${recipeCache.length?'Try another name or tag.':'Add .cook or .txt recipe files to the mounted Recipes folder.'}</span></div>`}
+    <section class="hero"><div><p class="eyebrow">${showingSamples?'Sample library':'Your recipe library'}</p><h1 tabindex="-1">Recipes</h1></div><div class="hero-count"><span class="count-number" id="recipe-total"></span><span class="count-label" id="recipe-total-label"></span></div></section>
+    <div class="search-wrap">${icon('search','search-icon')}<input class="search" id="recipe-search" type="search" placeholder="Search recipes or tags…" value="${esc(homeState.query)}" autocomplete="off" aria-label="Search recipes" aria-keyshortcuts="/"><span class="shortcut" title="Press / to focus search" aria-hidden="true">/</span></div>
+    <div class="toolbar"><span class="results-label" id="results-count" role="status"></span></div>
+    <div id="recipe-results"></div>
   `;
-  const input=document.getElementById('recipe-search');
-  input.addEventListener('input', e=>{
-    const value=e.target.value; const cursor=e.target.selectionStart;
-    renderHome(value,directoryOk);
-    const next=document.getElementById('recipe-search'); next.focus(); next.setSelectionRange(cursor,cursor);
-  });
+  updateHome();
+}
+
+function updateHome(){
+  document.getElementById('recipe-total').textContent=recipeCache.length;
+  document.getElementById('recipe-total-label').textContent=recipeCache.length===1?'recipe':'recipes';
+  renderResults();
+}
+
+function renderResults(){
+  const q=homeState.query.trim().toLocaleLowerCase();
+  const recipes=recipeCache.filter(r=>!q || r.title.toLocaleLowerCase().includes(q) || (r.tags||[]).some(t=>t.toLocaleLowerCase().includes(q)) || r.id.toLocaleLowerCase().includes(q));
+  recipes.sort((a,b)=>a.title.localeCompare(b.title,undefined,{sensitivity:'base'}));
+  document.getElementById('results-count').textContent=`${recipes.length} ${recipes.length===1?'recipe':'recipes'}${q?' found':''}`;
+  document.getElementById('recipe-results').innerHTML=recipes.length?`<div class="recipe-grid">${recipes.map(r=>{
+    const photo = r.photo_available ? `<img class="card-photo" src="${esc(photoUrl(r.id,'card',r.photo_version))}" alt="" loading="lazy" decoding="async">` : '';
+    return `<a class="recipe-card" href="${recipeUrl(r.url_id)}"><div class="card-media tone-${toneFor(r.title)}"><span class="card-monogram" aria-hidden="true">${esc(monogram(r.title))}</span>${photo}</div><h2 class="card-title">${esc(r.title)}</h2><div class="tag-row">${tagMarkup(r.tags,4)}</div><div class="card-footer"><span>${icon('forkKnife')} ${r.ingredient_count||0} ingredients</span><span>${icon('list')} ${r.step_count||0} steps</span></div></a>`;
+  }).join('')}</div>`:`<div class="empty"><strong>${recipeCache.length?'No matching recipes':'No recipes found'}</strong><span>${recipeCache.length?'Try another name or tag.':'Add .cook or .txt recipe files to the mounted Recipes folder.'}</span></div>`;
+}
+
+function focusHeading(){
+  app.querySelector('h1')?.focus({preventScroll:true});
 }
 
 // Keys shown elsewhere on the page. Keys match the parser's spelling exactly.
@@ -134,27 +161,29 @@ function sidebarCookware(recipe){
     quantity,
   }));
 }
-function renderComponents(items,type,idPrefix=''){
-  if(!items.length)return `<p class="empty-list">${type==='ingredient'?'No ingredients found in the markup.':'No cookware marked in this recipe.'}</p>`;
-  if(type==='ingredient')return `<ul class="ingredient-list">${items.map(item=>{
-    const amount=item.quantity??'',id=`ing-${idPrefix}-${item.index}`;
+function ingredientListMarkup(items,groupIndex){
+  return `<ul class="ingredient-list">${items.map(item=>{
+    const amount=item.quantity??'',id=`ing-${groupIndex}-${item.index}`;
     return `<li><input class="ingredient-check" type="checkbox" id="${id}" data-ingredient-index="${item.index}" ${checkedIngredients.has(item.index)?'checked':''}><label class="ingredient-label" for="${id}"><span class="ingredient-main">${amount!==''?`<span class="ingredient-amount">${esc(amount)}</span>`:''}<span class="ingredient-name">${esc(item.name)}</span>${item.optional?'<span class="optional">optional</span>':''}</span>${item.preparation?`<span class="ingredient-prep">${esc(item.preparation)}</span>`:''}</label></li>`;
   }).join('')}</ul>`;
+}
+function ingredientSectionsMarkup(sections){
+  if(!sections.length)return '<p class="empty-list">No ingredients found in the markup.</p>';
+  return sections.map((section,index)=>`<div class="ingredient-group">${section.name?`<h3 class="ingredient-section-heading">${esc(section.name)}</h3>`:''}${ingredientListMarkup(section.items,index)}</div>`).join('');
+}
+function cookwareMarkup(items){
+  if(!items.length)return '<p class="empty-list">No cookware marked in this recipe.</p>';
   return `<ul class="cookware-list">${items.map(item=>{
     const amount=item.quantity??'';
     return `<li>${icon('cookingPot')}<span>${amount!==''?`<span class="cookware-amount">${esc(amount)}</span> `:''}${esc(item.name)}${item.optional?' <span class="optional">optional</span>':''}</span></li>`;
   }).join('')}</ul>`;
-}
-function renderIngredientSections(sections){
-  if(!sections.length)return renderComponents([],'ingredient');
-  return sections.map((section,index)=>`<div class="ingredient-group">${section.name?`<h3 class="ingredient-section-heading">${esc(section.name)}</h3>`:''}${renderComponents(section.items,'ingredient',index)}</div>`).join('');
 }
 function ingredientTagMarkup(recipe,content){
   const ast=recipe.recipe,display=recipe.display;
   const mentions=content.value.items.filter(item=>item.type==='ingredient'&&display.ingredientListed[item.index])
     .map(reference=>({reference,ingredient:ast.ingredients[reference.index]}));
   if(!mentions.length)return '';
-  return `<div class="step-ingredients" aria-label="Ingredients used in this step">${mentions.map(({reference,ingredient})=>{
+  return `<div class="step-ingredients" role="group" aria-label="Ingredients used in this step">${mentions.map(({reference,ingredient})=>{
     const amount=display.ingredientQuantities[reference.index]??'';
     return `<span class="step-ingredient-tag">${amount?`<b>${esc(amount)}</b> `:''}${esc(display.ingredientNames[reference.index])}${ingredient.note?` <span class="step-tag-prep">· ${esc(ingredient.note)}</span>`:''}${display.ingredientOptional[reference.index]?' <em>optional</em>':''}</span>`;
   }).join('')}</div>`;
@@ -178,21 +207,34 @@ function inlineItemMarkup(recipe,item){
   if(item.type==='inlineQuantity')return `<span class="inline-quantity">${esc(display.inlineQuantities[item.index])}</span>`;
   return '';
 }
-function stepItemsMarkup(recipe,items){return items.map(item=>inlineItemMarkup(recipe,item)).join('');}
 function contentTextMarkup(recipe,content){
   if(content.type==='text')return esc(content.value).replace(/\n/g,'<br>');
-  if(content.type==='step')return stepItemsMarkup(recipe,content.value.items);
-  return '';
+  return content.value.items.map(item=>inlineItemMarkup(recipe,item)).join('');
 }
-function noteMarkup(texts){
-  const notes=Array.isArray(texts)?texts:[texts];
+function textBlockText(value){
+  if(typeof value==='string')return value;
+  if(Array.isArray(value))return value.map(part=>part.value??part.text??'').join('');
+  return human(value);
+}
+function noteMarkup(notes){
   return `<aside class="notes-box"><h3>Cook's notes</h3>${notes.map(text=>`<p>${esc(text).replace(/\n/g,'<br>')}</p>`).join('')}</aside>`;
 }
 
+function servingLabel(){
+  return declaredServings&&selectedServings===baseServings?originalServingLabel:`${selectedServings} ${selectedServings===1?'serving':'servings'}`;
+}
 function renderServingControl(){
-  const label=declaredServings&&Math.abs(selectedServings-baseServings)<0.00001?originalServingLabel:`${selectedServings} ${selectedServings===1?'serving':'servings'}`;
   const helper=declaredServings?`Original servings: ${esc(originalServingLabel)}`:'Original servings not specified';
-  return `<div class="serving-control"><div class="serving-copy"><span class="serving-label">Servings</span><span class="serving-current">${esc(label)}</span><span class="serving-helper">${helper}</span></div><div class="serving-stepper"><button type="button" id="serving-minus" aria-label="Decrease servings" ${selectedServings<=1?'disabled':''}>${icon('minus')}</button><output id="serving-count" aria-live="polite">${selectedServings}</output><button type="button" id="serving-plus" aria-label="Increase servings" ${selectedServings>=100?'disabled':''}>${icon('plus')}</button></div></div>`;
+  // aria-disabled rather than disabled, so a button keeps focus when it reaches a limit.
+  return `<div class="serving-control"><div class="serving-copy"><span class="serving-label">Servings</span><span class="serving-current" id="serving-current"></span><span class="serving-helper">${helper}</span></div><div class="serving-stepper"><button type="button" data-action="servings-down" aria-label="Decrease servings">${icon('minus')}</button><output id="serving-count" aria-live="polite"></output><button type="button" data-action="servings-up" aria-label="Increase servings">${icon('plus')}</button></div></div>`;
+}
+function updateServingControl(){
+  const current=document.getElementById('serving-current'),label=servingLabel();
+  current.textContent=label;
+  current.title=label;
+  document.getElementById('serving-count').textContent=selectedServings;
+  app.querySelector('[data-action="servings-down"]').setAttribute('aria-disabled',String(selectedServings<=1));
+  app.querySelector('[data-action="servings-up"]').setAttribute('aria-disabled',String(selectedServings>=100));
 }
 function servingStateFor(meta){
   const label=human(meta.servings).trim();
@@ -201,108 +243,153 @@ function servingStateFor(meta){
     originalServingLabel=label;
     declaredServings=true;
     baseServings=Math.max(1,Math.round(servings));
-    selectedServings=baseServings;
-    return;
+  }else{
+    declaredServings=false;
+    originalServingLabel='';
+    baseServings=2;
   }
-  declaredServings=false;
-  originalServingLabel='';
-  baseServings=2;
-  selectedServings=2;
+  selectedServings=baseServings;
+  appliedServings=baseServings;
 }
 
-function scaleFactor(){return selectedServings/Math.max(1,baseServings);}
-async function loadRecipe(id){
-  app.innerHTML='<div class="loading"><span class="spinner"></span> Loading recipe…</div>';
-  try{const response=await fetch('/api/recipes/'+id.split('/').map(encodeURIComponent).join('/'),{cache:'no-store'});const data=await readApiJson(response,'Recipe not found.');renderRecipe(data,true);}
-  catch(e){app.innerHTML=`<div class="error-banner">Couldn't open this recipe. ${esc(e.message)}</div><button class="retry-button" id="retry-connection" type="button">Try again</button>`;document.getElementById('retry-connection')?.addEventListener('click',()=>loadRecipe(id));}
+async function loadRecipe(id,nav,focus){
+  document.title=SITE_TITLE;
+  app.innerHTML=loadingMarkup('Loading recipe…');
+  window.scrollTo(0,0);
+  try{
+    const data=await readApiJson(await fetch(recipeApiUrl(id),{cache:'no-store'}),'Recipe not found.');
+    if(nav!==navigation)return;
+    renderRecipe(data);
+    if(focus)focusHeading();
+  }catch(e){
+    if(nav!==navigation)return;
+    app.innerHTML=failureMarkup(`Couldn't open this recipe. ${e.message}`);
+  }
 }
-function renderRecipe(recipe=currentRecipe,reset=false){
-  if(recipe)currentRecipe=recipe;
-  if(!currentRecipe)return;
-  recipe=currentRecipe;
-  if(recipe.parser_error){app.innerHTML=`<div class="error-banner">This recipe could not be parsed: ${esc(recipe.parser_error)}</div><details class="raw-toggle" open><summary>View original Cooklang source</summary><pre>${esc(recipe.source||'')}</pre></details>`;return;}
-  const ast=recipe.recipe,meta=recipeMetadata(recipe);
-  if(reset){servingStateFor(meta);checkedIngredients=new Set();}
-  const ingredientSections=sidebarIngredients(recipe),ingredients=ingredientSections.flatMap(section=>section.items),ingredientCount=ingredients.length,cookware=sidebarCookware(recipe);
-  const title=String(meta.title||recipe.id.replace(/\.cook(?:\.txt)?$|\.txt$/i,'').replace(/[_-]/g,' ')||'Untitled recipe');
-  const tags=recipeTags(meta),photo=recipe.photo_available?`<img class="recipe-photo" src="${esc(photoUrl(recipe.id,'detail',recipe.photo_version))}" alt="${esc(title)}" onerror="this.parentElement.classList.add('photo-missing');this.remove()">`:'';
-  let stepNumber=0,currentSection='',stepsMarkup='';
-  for(const section of ast.sections){
+function methodMarkup(recipe){
+  let stepCount=0,currentSection='',markup='',notes=[];
+  const flushNotes=()=>{if(notes.length)markup+=noteMarkup(notes);notes=[];};
+  for(const section of recipe.recipe.sections){
     const sectionName=section.name||'';
     const notesOnly=sectionName.trim().toLocaleLowerCase()==='notes'
       &&section.content.length>0
       &&section.content.every(content=>content.type==='textBlock');
-    if(sectionName&&sectionName!==currentSection&&!notesOnly){stepsMarkup+=`<h3 class="section-label">${esc(sectionName)}</h3>`;}
+    if(sectionName&&sectionName!==currentSection&&!notesOnly)markup+=`<h3 class="section-label">${esc(sectionName)}</h3>`;
     currentSection=sectionName;
-    for(let contentIndex=0;contentIndex<section.content.length;contentIndex++){
-      const content=section.content[contentIndex];
-      const isTextBlock=content.type==='textBlock';
-      if(isTextBlock){
-        const notes=[];
-        while(contentIndex<section.content.length){
-          const candidate=section.content[contentIndex];
-          const candidateIsTextBlock=candidate.type==='textBlock';
-          if(!candidateIsTextBlock)break;
-          const value=candidate.value;
-          notes.push(typeof value==='string'?value:Array.isArray(value)?value.map(part=>part.value??part.text??'').join(''):human(value));
-          contentIndex++;
-        }
-        contentIndex--;
-        stepsMarkup+=noteMarkup(notes);
-        continue;
-      }
+    for(const content of section.content){
+      if(content.type==='textBlock'){notes.push(textBlockText(content.value));continue;}
+      flushNotes();
       if(content.type!=='step'&&content.type!=='text')continue;
-      const markup=contentTextMarkup(recipe,content);
-      if(!markup.trim())continue;
-      stepNumber++;
-      stepsMarkup+=`<article class="step"><div class="step-number">${String(stepNumber).padStart(2,'0')}</div><div class="step-body"><p>${markup}</p>${content.type==='step'?ingredientTagMarkup(recipe,content):''}</div></article>`;
+      const text=contentTextMarkup(recipe,content);
+      if(!text.trim())continue;
+      stepCount++;
+      markup+=`<article class="step"><div class="step-number">${String(stepCount).padStart(2,'0')}</div><div class="step-body"><p>${text}</p>${content.type==='step'?ingredientTagMarkup(recipe,content):''}</div></article>`;
     }
+    flushNotes();
   }
+  return {markup:markup||'<p class="empty-list">No instruction steps were detected. The original file is available below.</p>',stepCount};
+}
+function renderRecipe(recipe){
+  currentRecipe=recipe;
+  if(recipe.parser_error){app.innerHTML=`<div class="error-banner">This recipe could not be parsed: ${esc(recipe.parser_error)}</div><details class="raw-toggle" open><summary>View original Cooklang source</summary><pre>${esc(recipe.source||'')}</pre></details>`;return;}
+  const meta=recipeMetadata(recipe);
+  servingStateFor(meta);
+  checkedIngredients=new Set();
+  const ingredientSections=sidebarIngredients(recipe),ingredientCount=ingredientSections.reduce((count,section)=>count+section.items.length,0),cookware=sidebarCookware(recipe);
+  const title=String(meta.title||recipe.id.replace(/\.cook(?:\.txt)?$|\.txt$/i,'').replace(/[_-]/g,' ')||'Untitled recipe');
+  document.title=`${title} · ${SITE_TITLE}`;
+  const tags=recipeTags(meta),photo=recipe.photo_available?`<img class="recipe-photo" src="${esc(photoUrl(recipe.id,'detail',recipe.photo_version))}" alt="">`:'';
+  const method=methodMarkup(recipe);
   const description=typeof meta.description==='string'?meta.description.trim():'';
   const descriptionMarkup=description?`<p class="recipe-description">${esc(description)}</p>`:'';
   const tagsMarkup=tags.length?`<div class="recipe-tags">${tagMarkup(tags)}</div>`:'';
   app.innerHTML=`
-    <section class="recipe-header ${recipe.photo_available?'has-photo':''}"><div class="recipe-header-copy"><h1 class="recipe-title">${esc(title)}</h1>${descriptionMarkup}${tagsMarkup}<div class="recipe-deck"><span class="meta-pill">${icon('forkKnife')} <b>${ingredientCount}</b> ingredients</span><span class="meta-pill">${icon('list')} <b>${stepNumber}</b> steps</span></div>${metadataCards(meta,recipe.photo_available)}</div>${photo?`<div class="recipe-photo-frame">${photo}</div>`:''}</section>
-    <div class="detail-layout"><aside class="ingredients-column"><section class="side-section"><div class="serving-row">${renderServingControl()}</div><h2 class="section-heading">Ingredients <span>(${ingredientCount})</span></h2>${renderIngredientSections(ingredientSections)}</section><section class="side-section"><h2 class="section-heading">${icon('cookingPot')} Cookware</h2>${renderComponents(cookware,'cookware')}</section></aside><section class="instructions"><h2 class="section-heading instruction-heading">${icon('list')} Method</h2>${stepsMarkup||'<p class="empty-list">No instruction steps were detected. The original file is available below.</p>'}</section></div>
+    <section class="recipe-header ${recipe.photo_available?'has-photo':''}"><div class="recipe-header-copy"><h1 class="recipe-title" tabindex="-1">${esc(title)}</h1>${descriptionMarkup}${tagsMarkup}<div class="recipe-deck"><span class="meta-pill">${icon('forkKnife')} <b>${ingredientCount}</b> ingredients</span><span class="meta-pill">${icon('list')} <b>${method.stepCount}</b> steps</span></div>${metadataCards(meta,recipe.photo_available)}</div>${photo?`<div class="recipe-photo-frame">${photo}</div>`:''}</section>
+    <div class="detail-layout"><aside class="ingredients-column"><section class="side-section"><div class="serving-row">${renderServingControl()}</div><div class="error-banner" id="scale-error" role="alert" hidden></div><h2 class="section-heading">Ingredients <span>(${ingredientCount})</span></h2><div id="ingredient-sections">${ingredientSectionsMarkup(ingredientSections)}</div></section><section class="side-section"><h2 class="section-heading">${icon('cookingPot')} Cookware</h2><div id="cookware-list">${cookwareMarkup(cookware)}</div></section></aside><section class="instructions"><h2 class="section-heading instruction-heading">${icon('list')} Method</h2><div id="method-steps">${method.markup}</div></section></div>
     <details class="raw-toggle"><summary>View original Cooklang source</summary><pre id="raw-source"></pre></details>`;
   document.getElementById('raw-source').textContent=recipe.source;
-  document.querySelectorAll('.ingredient-check').forEach(input=>input.addEventListener('change',event=>{const index=Number(event.currentTarget.dataset.ingredientIndex);if(event.currentTarget.checked)checkedIngredients.add(index);else checkedIngredients.delete(index);}));
-  document.getElementById('serving-minus')?.addEventListener('click',()=>changeServings(-1));
-  document.getElementById('serving-plus')?.addEventListener('click',()=>changeServings(1));
+  updateServingControl();
+}
+// Only the quantities change, so the rest of the page (focus, open panels) is left alone.
+function applyScaledRecipe(recipe){
+  currentRecipe=recipe;
+  document.getElementById('ingredient-sections').innerHTML=ingredientSectionsMarkup(sidebarIngredients(recipe));
+  document.getElementById('cookware-list').innerHTML=cookwareMarkup(sidebarCookware(recipe));
+  document.getElementById('method-steps').innerHTML=methodMarkup(recipe).markup;
 }
 async function changeServings(delta){
   const target=selectedServings+delta;
   if(target<1||target>100||!currentRecipe)return;
-  const id=currentRecipe.url_id;
   selectedServings=target;
+  updateServingControl();
+  const request=++scaleRequest,nav=navigation;
+  const error=document.getElementById('scale-error');
   try{
-    const endpoint='/api/recipes/'+id.split('/').map(encodeURIComponent).join('/')+'?scale='+encodeURIComponent(scaleFactor());
-    const response=await fetch(endpoint,{cache:'no-store'});
+    const response=await fetch(recipeApiUrl(currentRecipe.url_id)+'?scale='+encodeURIComponent(target/baseServings),{cache:'no-store'});
     const data=await readApiJson(response,'Could not load the recipe.');
-    renderRecipe(data,false);
-  }catch(error){
-    selectedServings-=delta;
-    renderRecipe(currentRecipe,false);
-    app.insertAdjacentHTML('afterbegin',`<div class="error-banner">Couldn't scale this recipe. ${esc(error.message)}</div>`);
+    if(request!==scaleRequest||nav!==navigation)return;
+    applyScaledRecipe(data);
+    appliedServings=target;
+    error.hidden=true;
+  }catch(e){
+    if(request!==scaleRequest||nav!==navigation)return;
+    selectedServings=appliedServings;
+    updateServingControl();
+    error.textContent=`Couldn't scale this recipe. ${e.message}`;
+    error.hidden=false;
   }
 }
 
 function route(){
+  if(document.getElementById('recipe-search'))homeState.scrollY=window.scrollY;
+  const focus=navigation>0;
+  const nav=++navigation;
   const hash=location.hash||'#/';
-  if(hash==='#/'||hash==='#'||hash==='#/home'){currentRecipe=null;loadIndex();return;}
+  if(hash==='#/'||hash==='#'||hash==='#/home'){loadIndex(nav,focus);return;}
   const match=hash.match(/^#\/recipe\/(.+)$/);
-  if(match){let id;try{id=decodeURIComponent(match[1]);}catch{id=match[1];}loadRecipe(id);return;}
+  if(match){let id;try{id=decodeURIComponent(match[1]);}catch{id=match[1];}loadRecipe(id,nav,focus);return;}
   location.hash='/';
 }
+
+// Typing redraws only the results: replacing the search box would detach the
+// mobile keyboard, which stops held-down backspace, autocorrect and dictation.
+app.addEventListener('input',e=>{
+  if(e.target.id!=='recipe-search')return;
+  homeState.query=e.target.value;
+  renderResults();
+});
+app.addEventListener('change',e=>{
+  if(!e.target.classList.contains('ingredient-check'))return;
+  const index=Number(e.target.dataset.ingredientIndex);
+  if(e.target.checked)checkedIngredients.add(index);else checkedIngredients.delete(index);
+});
+app.addEventListener('click',e=>{
+  const action=e.target.closest('[data-action]')?.dataset.action;
+  if(action==='retry')route();
+  else if(action==='servings-down')changeServings(-1);
+  else if(action==='servings-up')changeServings(1);
+});
+// Image errors don't bubble, hence the capture phase.
+app.addEventListener('error',e=>{
+  const img=e.target;
+  if(!(img instanceof HTMLImageElement))return;
+  if(img.classList.contains('recipe-photo'))img.parentElement?.classList.add('photo-missing');
+  img.remove();
+},true);
+
+history.scrollRestoration='manual';
 window.addEventListener('hashchange',route);
 window.addEventListener('keydown',e=>{
-  if(e.key==='/'&&!['INPUT','TEXTAREA'].includes(document.activeElement?.tagName)&&!e.ctrlKey&&!e.metaKey&&!e.altKey){
+  if(e.isComposing)return;
+  const active=document.activeElement;
+  if(e.key==='/'&&!['INPUT','TEXTAREA','SELECT'].includes(active?.tagName)&&!active?.isContentEditable&&!e.ctrlKey&&!e.metaKey&&!e.altKey){
     const search=document.getElementById('recipe-search');
     if(search){e.preventDefault();search.focus();}
   }
-  if(e.key==='Escape'&&document.activeElement?.id==='recipe-search'){
-    document.activeElement.value='';renderHome('');
+  if(e.key==='Escape'&&active?.id==='recipe-search'&&active.value){
+    active.value='';
+    homeState.query='';
+    renderResults();
   }
 });
 route();
-
