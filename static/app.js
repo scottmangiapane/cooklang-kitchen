@@ -94,7 +94,7 @@ function renderResults(){
   recipes.sort((a,b)=>a.title.localeCompare(b.title,undefined,{sensitivity:'base'}));
   document.getElementById('results-count').textContent=`${recipes.length} ${recipes.length===1?'recipe':'recipes'}${q?' found':''}`;
   document.getElementById('recipe-results').innerHTML=recipes.length?`<div class="recipe-grid">${recipes.map(r=>{
-    const photo = r.photo_available ? `<img class="card-photo" src="${esc(photoUrl(r.id,'card',r.photo_version))}" alt="" loading="lazy" decoding="async">` : '';
+    const photo = r.photo_available ? `<img class="card-photo" src="${esc(photoUrl(r.url_id,'card',r.photo_version))}" alt="" loading="lazy" decoding="async">` : '';
     return `<a class="recipe-card" href="${recipeUrl(r.url_id)}"><div class="card-media tone-${toneFor(r.title)}"><span class="card-monogram" aria-hidden="true">${esc(monogram(r.title))}</span>${photo}</div><h2 class="card-title">${esc(r.title)}</h2><div class="tag-row">${tagMarkup(r.tags,4)}</div><div class="card-footer"><span>${icon('forkKnife')} ${r.ingredient_count||0} ingredients</span><span>${icon('list')} ${r.step_count||0} steps</span></div></a>`;
   }).join('')}</div>`:`<div class="empty"><strong>${recipeCache.length?'No matching recipes':'No recipes found'}</strong><span>${recipeCache.length?'Try another name or tag.':'Add .cook or .txt recipe files to the mounted Recipes folder.'}</span></div>`;
 }
@@ -298,7 +298,7 @@ function renderRecipe(recipe){
   const ingredientSections=sidebarIngredients(recipe),ingredientCount=ingredientSections.reduce((count,section)=>count+section.items.length,0),cookware=sidebarCookware(recipe);
   const title=String(meta.title||recipe.id.replace(/\.cook(?:\.txt)?$|\.txt$/i,'').replace(/[_-]/g,' ')||'Untitled recipe');
   document.title=`${title} · ${SITE_TITLE}`;
-  const tags=recipeTags(meta),photo=recipe.photo_available?`<img class="recipe-photo" src="${esc(photoUrl(recipe.id,'detail',recipe.photo_version))}" alt="">`:'';
+  const tags=recipeTags(meta),photo=recipe.photo_available?`<img class="recipe-photo" src="${esc(photoUrl(recipe.url_id,'detail',recipe.photo_version))}" alt="">`:'';
   const method=methodMarkup(recipe);
   const description=typeof meta.description==='string'?meta.description.trim():'';
   const descriptionMarkup=description?`<p class="recipe-description">${esc(description)}</p>`:'';

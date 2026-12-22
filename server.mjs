@@ -5,7 +5,7 @@ import path from 'node:path';
 import { createServer } from 'node:http';
 import { fileURLToPath } from 'node:url';
 import sharp from 'sharp';
-import { resolveExistingWithin, resolveRecipeId } from './path-security.mjs';
+import { resolveExistingWithin } from './path-security.mjs';
 import { firstRecipeByUrlId, recipeUrlId } from './recipe-urls.mjs';
 import {
   Parser,
@@ -492,24 +492,18 @@ function listRecipes() {
   });
 }
 
-function recipePathFromFileId(id) {
-  return resolveRecipeId(ROOT, id, RECIPE_SUFFIXES, MAX_RECIPE_BYTES);
-}
-
 function recipePathFromUrlId(id) {
-  if (typeof id !== 'string' || !id || id.includes('\0')) return null;
-
-  // The lookup is refreshed when the recipe index is requested, and rebuilt
-  // here on a miss so recipes added since then still open. Only IDs from the
-  // recipe inventory can be selected; the shared resolver then rechecks
-  // containment and symlinks before any file is read.
+  // Only recipes found by scanning the library can be opened. The lookup is
+  // rebuilt on a miss so recipes added since the last listing still open, and
+  // the file is rechecked in case it changed since the scan.
   const rebuild = () => {
     const fileIds = recipeInventory().map(([recipePath]) => path.relative(ROOT, recipePath).split(path.sep).join('/'));
     recipeUrlLookup = firstRecipeByUrlId(fileIds);
   };
   if (!recipeUrlLookup || !recipeUrlLookup.has(id)) rebuild();
   const fileId = recipeUrlLookup.get(id);
-  return fileId ? recipePathFromFileId(fileId) : null;
+  const recipePath = fileId && safeExistingPath(path.join(ROOT, fileId));
+  return recipePath && isRecipeFile(recipePath) ? recipePath : null;
 }
 
 function send(res, data, contentType, status = 200, cacheControl = 'no-store') {
@@ -552,7 +546,7 @@ async function handleRequest(req, res) {
   }
 
   if (pathname.startsWith('/api/photos/')) {
-    const recipePath = recipePathFromFileId(pathname.slice('/api/photos/'.length));
+    const recipePath = recipePathFromUrlId(pathname.slice('/api/photos/'.length));
     if (!recipePath) { send(res, 'Photo not found', 'text/plain; charset=utf-8', 404); return; }
     try {
       const recipe = parseRecipe(recipePath);

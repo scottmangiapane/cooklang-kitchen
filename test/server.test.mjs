@@ -46,7 +46,7 @@ test('serves the bundled samples while the library is empty', async () => {
 
   const pizza = await recipe('Margherita Pizza');
   assert.equal(pizza.display_metadata.title, 'Margherita Pizza');
-  const photo = await get('/api/photos/Shakshuka.cook?size=card');
+  const photo = await get('/api/photos/Shakshuka?size=card');
   assert.equal(photo.status, 200);
   assert.equal(photo.headers.get('content-type'), 'image/webp');
 });
@@ -147,6 +147,23 @@ test('refuses paths outside the recipe and static folders', async () => {
     assert.equal((await get(urlPath)).status, 404, urlPath);
   }
   assert.equal((await fetch(base + '/api/recipes', { method: 'POST' })).status, 405);
+});
+
+test('ignores oversized recipes and links that leave the recipe folder', async () => {
+  fs.writeFileSync(path.join(sandbox, 'secret.cook'), 'DO NOT SERVE');
+  fs.symlinkSync(path.join(sandbox, 'secret.cook'), path.join(library, 'Linked.cook'));
+  fs.symlinkSync(path.join(sandbox, 'outside.jpg'), path.join(library, 'Toast.jpg'));
+  write('Huge.cook', 'a'.repeat(5 * 1024 * 1024 + 1));
+  for (const urlPath of ['/api/recipes/Linked', '/api/recipes/Huge', '/api/photos/Toast']) {
+    assert.equal((await get(urlPath)).status, 404, urlPath);
+  }
+
+  // A recipe swapped for a link after it was listed is refused too.
+  write('Swapped.cook', 'Boil @water{1%l}.');
+  assert.equal((await get('/api/recipes/Swapped')).status, 200);
+  fs.rmSync(path.join(library, 'Swapped.cook'));
+  fs.symlinkSync(path.join(sandbox, 'secret.cook'), path.join(library, 'Swapped.cook'));
+  assert.equal((await get('/api/recipes/Swapped')).status, 404);
 });
 
 test('serves the page and its static assets', async () => {
