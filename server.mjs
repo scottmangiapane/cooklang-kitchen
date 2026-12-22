@@ -6,7 +6,7 @@ import { createServer } from 'node:http';
 import { fileURLToPath } from 'node:url';
 import sharp from 'sharp';
 import { resolveExistingWithin } from './path-security.mjs';
-import { firstRecipeByUrlId, recipeUrlId } from './recipe-urls.mjs';
+import { RECIPE_SUFFIXES, firstRecipeByUrlId, recipeUrlId } from './recipe-urls.mjs';
 import {
   Parser,
   ingredient_display_name,
@@ -30,15 +30,13 @@ const LIBRARY_ROOT = resolveRoot(process.env.RECIPES_DIR || '/recipes');
 // Bundled sample recipes stand in for an empty library so new users have something to explore.
 const SAMPLES_ROOT = resolveRoot(path.join(APP_DIR, 'samples'));
 let ROOT = LIBRARY_ROOT;
-const WEB = path.join(APP_DIR, 'static');
-const WEB_ROOT = resolveRoot(WEB);
+const WEB_ROOT = resolveRoot(path.join(APP_DIR, 'static'));
 const IMAGE_CACHE_DIR = path.resolve(process.env.IMAGE_CACHE_DIR || '/image-cache');
 const PORT = 8080;
 // Bound parsing and image work to files of a reasonable size. Override only for a trusted library.
 const MAX_RECIPE_BYTES = 5 * 1024 * 1024;
 const MAX_IMAGE_BYTES = 25 * 1024 * 1024;
 const MAX_IMAGE_PIXELS = 40_000_000;
-const RECIPE_SUFFIXES = ['.cook.txt', '.cook', '.txt'];
 const IMAGE_SIZES = {
   card: { width: 800, height: 560, quality: 86 },
   detail: { width: 1440, height: 1200, quality: 84 },
@@ -60,61 +58,24 @@ function hash(value, length = 32) {
   return crypto.createHash('sha256').update(value).digest('hex').slice(0, length);
 }
 
-function toJsonValue(value) {
-  if (value === undefined || value === null || ['string', 'number', 'boolean'].includes(typeof value)) return value;
-  if (value instanceof Date) return value.toISOString();
-  if (Array.isArray(value)) return value.map(toJsonValue);
-  if (value instanceof Map) {
-    return Object.fromEntries([...value].map(([key, item]) => [String(key), toJsonValue(item)]));
-  }
-  if (typeof value === 'object') {
-    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, toJsonValue(item)]));
-  }
-  return String(value);
-}
+const relativeId = file => path.relative(ROOT, file).split(path.sep).join('/');
 
-// Front-matter keys the parser interprets, and the parser field holding each
-// one's value. Only these spellings are standard: the parser decides, so other
-// spellings from the Cooklang conventions (serves, category, ...) stay custom.
-const STANDARD_METADATA_FIELDS = [
-  ['title', 'title'],
-  ['description', 'description'],
-  ['tags', 'tags'],
-  ['author', 'author'],
-  ['source', 'source'],
-  ['course', 'course'],
-  ['servings', 'servings'],
-  ['difficulty', 'difficulty'],
-  ['cuisine', 'cuisine'],
-  ['diet', 'diet'],
-  ['image', 'images'],
-  ['locale', 'locale'],
+// Front-matter keys the parser interprets. Only these spellings are standard:
+// the parser decides, so other spellings from the Cooklang conventions
+// (serves, category, ...) stay custom.
+const STANDARD_METADATA_KEYS = [
+  'title', 'description', 'tags', 'author', 'source', 'course',
+  'servings', 'difficulty', 'cuisine', 'diet', 'image', 'locale',
 ];
 
-function recipeMetadata(recipe) {
-  if (recipe?.display_metadata && typeof recipe.display_metadata === 'object') {
-    return recipe.display_metadata;
+// Everything in the front matter as written (so times stay "20 minutes"),
+// with the parser's interpreted values for the standard keys.
+function recipeMetadata(parsed) {
+  const metadata = { ...parsed.recipe.raw_metadata.map, ...parsed.metadata.custom };
+  for (const key of STANDARD_METADATA_KEYS) {
+    const value = parsed.metadata[key === 'image' ? 'images' : key];
+    if (value != null) metadata[key] = value;
   }
-
-  // Preserve arbitrary source metadata, then prefer the parser's interpreted
-  // values for standard fields. Custom metadata remains open-ended.
-  const raw = toJsonValue(recipe?.recipe?.raw_metadata?.map ?? {});
-  const interpreted = toJsonValue(recipe?.metadata ?? {}) ?? {};
-  const custom = interpreted.custom && typeof interpreted.custom === 'object'
-    ? interpreted.custom
-    : {};
-  const metadata = {
-    ...(raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}),
-    ...custom,
-  };
-
-  for (const [key, field] of STANDARD_METADATA_FIELDS) {
-    const value = interpreted[field];
-    if (value === undefined || value === null) continue;
-    metadata[key] = value;
-  }
-
-  // Keep source-formatted time values (e.g. "20 minutes") from raw metadata.
   return metadata;
 }
 
@@ -180,56 +141,35 @@ function recipeDisplayHelpers(parsed) {
   };
 }
 
-function recipeBaseName(recipePath) {
-  const name = path.basename(recipePath);
-  const lower = name.toLowerCase();
-  if (lower.endsWith('.cook.txt')) return name.slice(0, -9);
-  if (lower.endsWith('.cook')) return name.slice(0, -5);
-  if (lower.endsWith('.txt')) return name.slice(0, -4);
-  return path.parse(name).name;
-}
-
-function recipeDisplayName(recipePath) {
-  return normal(recipeBaseName(recipePath).replace(/[_-]/g, ' '));
-}
+const recipeBaseName = recipePath => recipeUrlId(path.basename(recipePath));
 
 function safeExistingPath(candidate) {
   return resolveExistingWithin(ROOT, candidate);
 }
 
-function isRecipeFile(recipePath) {
+function isFileWithin(file, maxBytes) {
   try {
-    const stat = fs.statSync(recipePath);
-    return stat.isFile()
-      && stat.size <= MAX_RECIPE_BYTES
-      && RECIPE_SUFFIXES.some(suffix => path.basename(recipePath).toLowerCase().endsWith(suffix));
+    const stat = fs.statSync(file);
+    return stat.isFile() && stat.size <= maxBytes;
   } catch {
     return false;
   }
 }
 
-function recipePhotoPath(recipePath, metadata = {}) {
-  const imageValues = Array.isArray(metadata?.image) ? metadata.image : [metadata?.image];
-  for (const value of imageValues) {
-    if (typeof value !== 'string' || !value.trim() || path.isAbsolute(value.trim())) continue;
-    const found = safeExistingPath(path.resolve(path.dirname(recipePath), value.trim()));
-    if (found && IMAGE_MIMES[path.extname(found).toLowerCase()]) {
-      try {
-        const stat = fs.statSync(found);
-        if (stat.isFile() && stat.size <= MAX_IMAGE_BYTES) return found;
-      } catch { /* Ignore photos that disappear or are unavailable. */ }
-    }
-  }
+const hasRecipeSuffix = file => RECIPE_SUFFIXES.some(suffix => file.toLowerCase().endsWith(suffix));
+const recipeTitle = (recipePath, metadata) =>
+  normal(metadata.title || recipeBaseName(recipePath).replace(/[_-]/g, ' ')) || 'Untitled recipe';
+const recipeTags = metadata => (metadata.tags || []).map(normal).filter(Boolean);
+const isRecipeFile = file => hasRecipeSuffix(file) && isFileWithin(file, MAX_RECIPE_BYTES);
 
-  const base = recipeBaseName(recipePath);
-  for (const suffix of Object.keys(IMAGE_MIMES)) {
-    const found = safeExistingPath(path.join(path.dirname(recipePath), base + suffix));
-    if (found) {
-      try {
-        const stat = fs.statSync(found);
-        if (stat.isFile() && stat.size <= MAX_IMAGE_BYTES) return found;
-      } catch { /* Ignore photos that disappear or are unavailable. */ }
-    }
+function recipePhotoPath(recipePath, metadata = {}) {
+  const named = [metadata.image].flat()
+    .filter(value => typeof value === 'string' && value.trim() && !path.isAbsolute(value.trim()))
+    .map(value => value.trim());
+  const sameName = Object.keys(IMAGE_MIMES).map(suffix => recipeBaseName(recipePath) + suffix);
+  for (const name of [...named, ...sameName]) {
+    const found = safeExistingPath(path.resolve(path.dirname(recipePath), name));
+    if (found && IMAGE_MIMES[path.extname(found).toLowerCase()] && isFileWithin(found, MAX_IMAGE_BYTES)) return found;
   }
   return null;
 }
@@ -238,7 +178,7 @@ function photoVersion(photoPath) {
   if (!photoPath) return '';
   try {
     const stat = fs.statSync(photoPath, { bigint: true });
-    return `${hash(path.relative(ROOT, photoPath).split(path.sep).join('/'), 8)}-${stat.mtimeNs.toString(16)}-${stat.size.toString(16)}`;
+    return `${hash(relativeId(photoPath), 8)}-${stat.mtimeNs.toString(16)}-${stat.size.toString(16)}`;
   } catch {
     return '';
   }
@@ -247,8 +187,7 @@ function photoVersion(photoPath) {
 async function optimizedPhoto(photoPath, requestedVariant) {
   const variant = Object.hasOwn(IMAGE_SIZES, requestedVariant) ? requestedVariant : 'detail';
   // The version is part of the name, so an edited photo gets a new cache file.
-  const relative = path.relative(ROOT, photoPath).split(path.sep).join('/');
-  const output = path.join(IMAGE_CACHE_DIR, `${hash(`${relative}::${photoVersion(photoPath)}::${variant}`)}.webp`);
+  const output = path.join(IMAGE_CACHE_DIR, `${hash(`${relativeId(photoPath)}::${photoVersion(photoPath)}::${variant}`)}.webp`);
   try { return { data: fs.readFileSync(output), contentType: 'image/webp' }; }
   catch { /* Not cached yet. */ }
 
@@ -281,79 +220,35 @@ function fileSignature(recipePath) {
   return `${stat.mtimeNs}-${stat.size}-${stat.ino}`;
 }
 
-function cachedRecipe(relativeId, signature) {
-  const entry = parsedRecipes.get(relativeId);
-  return entry && !entry.retry && entry.signature === signature ? entry.recipe : null;
-}
-
-function parseRecipeSource(recipePath, source, scale = 1) {
-  const relativeId = path.relative(ROOT, recipePath).split(path.sep).join('/');
+function parseRecipeSource(source, scale) {
   const parsed = parser.parse(source, scale);
-  const payload = toJsonValue(parsed);
-  if (!payload?.recipe || !Array.isArray(payload.recipe.sections)) {
+  if (!Array.isArray(parsed?.recipe?.sections)) {
     throw new Error('The official Cooklang parser returned an unexpected recipe structure.');
   }
-
-  annotateTextBlocksFromAst(parseOfficialAst(source), payload.recipe);
-
-  const recipe = {
-    ...payload,
-    display: recipeDisplayHelpers(parsed),
-    id: relativeId,
-    url_id: recipeUrlId(relativeId),
-    source,
-    source_name: path.basename(recipePath),
-  };
-  recipe.display_metadata = recipeMetadata(recipe);
-  const photo = recipePhotoPath(recipePath, recipeMetadata(recipe));
-  recipe.photo_available = Boolean(photo);
-  recipe.photo_version = photoVersion(photo);
-  return recipe;
+  const display = recipeDisplayHelpers(parsed);
+  annotateTextBlocksFromAst(parseOfficialAst(source), parsed.recipe);
+  return { ...parsed, display, display_metadata: recipeMetadata(parsed) };
 }
 
-function parseUncachedPaths(entries) {
-  for (const [recipePath, signature] of entries) {
-    const relativeId = path.relative(ROOT, recipePath).split(path.sep).join('/');
-    try {
-      const source = fs.readFileSync(recipePath, 'utf8');
-      const recipe = parseRecipeSource(recipePath, source, 1);
-      parsedRecipes.set(relativeId, { signature, recipe });
-    } catch (error) {
-      const recipe = {
-        id: relativeId,
-        source: fs.existsSync(recipePath) ? fs.readFileSync(recipePath, 'utf8') : '',
-        source_name: path.basename(recipePath),
-        parser_error: String(error?.message || error),
-        photo_available: false,
-        photo_version: '',
-      };
-      parsedRecipes.set(relativeId, { signature, recipe, retry: true });
+// Always returns a recipe; one that can't be read or parsed carries parser_error.
+function loadRecipe(recipePath, scale = 1) {
+  const id = relativeId(recipePath);
+  const file = { id, url_id: recipeUrlId(id), source: '', source_name: path.basename(recipePath) };
+  try {
+    const signature = fileSignature(recipePath);
+    const cached = parsedRecipes.get(recipePath);
+    let recipe = scale === 1 && cached?.signature === signature ? cached.recipe : null;
+    if (!recipe) {
+      file.source = fs.readFileSync(recipePath, 'utf8');
+      recipe = { ...parseRecipeSource(file.source, scale), ...file };
+      if (scale === 1) parsedRecipes.set(recipePath, { signature, recipe });
     }
+    // Photos can change without the recipe changing, so they are never cached.
+    const photo = recipePhotoPath(recipePath, recipe.display_metadata);
+    return { ...recipe, photo_available: Boolean(photo), photo_version: photoVersion(photo) };
+  } catch (error) {
+    return { ...file, parser_error: String(error?.message || error), photo_available: false, photo_version: '' };
   }
-}
-
-function refreshPhotoFields(recipe, recipePath) {
-  const result = { ...recipe };
-  const photo = recipePhotoPath(recipePath, recipeMetadata(result));
-  result.photo_available = Boolean(photo);
-  result.photo_version = photoVersion(photo);
-  return result;
-}
-
-function parseRecipe(recipePath, scale = 1) {
-  if (scale !== 1) {
-    const source = fs.readFileSync(recipePath, 'utf8');
-    return parseRecipeSource(recipePath, source, scale);
-  }
-
-  const relativeId = path.relative(ROOT, recipePath).split(path.sep).join('/');
-  const signature = fileSignature(recipePath);
-  const cached = cachedRecipe(relativeId, signature);
-  if (cached) return refreshPhotoFields(cached, recipePath);
-  parseUncachedPaths([[recipePath, signature]]);
-  const entry = parsedRecipes.get(relativeId);
-  if (!entry) throw new Error('Recipe parser did not return a result.');
-  return refreshPhotoFields(entry.recipe, recipePath);
 }
 
 function isDirectory(directory) {
@@ -361,108 +256,57 @@ function isDirectory(directory) {
   catch { return false; }
 }
 
-function libraryHasRecipes(directory = LIBRARY_ROOT) {
+function* recipeFiles(directory) {
   let entries;
   try { entries = fs.readdirSync(directory, { withFileTypes: true }); }
-  catch { return false; }
-  return entries.some(entry => {
-    const candidate = path.join(directory, entry.name);
-    if (entry.isDirectory()) return libraryHasRecipes(candidate);
-    if (!entry.isFile() || !RECIPE_SUFFIXES.some(suffix => entry.name.toLowerCase().endsWith(suffix))) return false;
-    const safe = resolveExistingWithin(LIBRARY_ROOT, candidate);
-    return Boolean(safe && isRecipeFile(safe));
-  });
+  catch { return; }
+  for (const entry of entries) {
+    const file = path.join(directory, entry.name);
+    if (entry.isDirectory()) yield* recipeFiles(file);
+    else if (entry.isFile() && isRecipeFile(file)) yield file;
+  }
 }
 
 // Serve the user's library, or the bundled samples while it has no recipes.
-// Switching roots drops lookups and parsed entries that belong to the other one.
 function selectRoot() {
-  const next = !libraryHasRecipes() && isDirectory(SAMPLES_ROOT) ? SAMPLES_ROOT : LIBRARY_ROOT;
+  const libraryIsEmpty = recipeFiles(LIBRARY_ROOT).next().done;
+  const next = libraryIsEmpty && isDirectory(SAMPLES_ROOT) ? SAMPLES_ROOT : LIBRARY_ROOT;
   if (next === ROOT) return;
   ROOT = next;
   recipeUrlLookup = null;
   parsedRecipes.clear();
 }
 
-function recipeInventory() {
-  if (!isDirectory(ROOT)) return [];
-  const found = [];
-  const walk = directory => {
-    let entries;
-    try { entries = fs.readdirSync(directory, { withFileTypes: true }); }
-    catch { return; }
-    for (const entry of entries) {
-      const candidate = path.join(directory, entry.name);
-      if (entry.isDirectory()) walk(candidate);
-      else if (entry.isFile() && RECIPE_SUFFIXES.some(suffix => entry.name.toLowerCase().endsWith(suffix))) {
-        try {
-          const safe = safeExistingPath(candidate);
-          if (safe && isRecipeFile(safe)) found.push([safe, fileSignature(safe)]);
-        } catch { /* Ignore recipes that disappear while scanning. */ }
-      }
-    }
-  };
-  walk(ROOT);
-  return found.sort((a, b) => path.relative(ROOT, a[0]).localeCompare(path.relative(ROOT, b[0]), undefined, { sensitivity: 'base' }));
-}
-
-function loadRecipeLibrary() {
-  if (!isDirectory(ROOT)) return [];
-  const inventory = recipeInventory();
-  const activeIds = new Set(inventory.map(([recipePath]) => path.relative(ROOT, recipePath).split(path.sep).join('/')));
-  for (const relativeId of parsedRecipes.keys()) {
-    if (!activeIds.has(relativeId)) parsedRecipes.delete(relativeId);
-  }
-
-  const misses = inventory.filter(([recipePath, signature]) => {
-    const relativeId = path.relative(ROOT, recipePath).split(path.sep).join('/');
-    return cachedRecipe(relativeId, signature) === null;
-  });
-  parseUncachedPaths(misses);
-
-  return inventory.flatMap(([recipePath]) => {
-    const relativeId = path.relative(ROOT, recipePath).split(path.sep).join('/');
-    const entry = parsedRecipes.get(relativeId);
-    return entry ? [refreshPhotoFields(entry.recipe, recipePath)] : [];
-  });
+// Rescans the library and returns the recipe paths by URL ID.
+function refreshRecipeUrls() {
+  const ids = [...recipeFiles(ROOT)].map(relativeId)
+    .sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
+  recipeUrlLookup = firstRecipeByUrlId(ids);
+  return [...recipeUrlLookup.values()].map(id => path.join(ROOT, id));
 }
 
 function listRecipes() {
-  const recipes = loadRecipeLibrary();
-  recipeUrlLookup = firstRecipeByUrlId(recipes.map(recipe => recipe.id));
-  const visibleRecipes = recipes.filter(recipe => recipeUrlLookup.get(recipeUrlId(recipe.id)) === recipe.id);
+  const recipePaths = refreshRecipeUrls();
+  const active = new Set(recipePaths);
+  for (const recipePath of parsedRecipes.keys()) {
+    if (!active.has(recipePath)) parsedRecipes.delete(recipePath);
+  }
 
-  return visibleRecipes.map(recipe => {
-    const urlId = recipeUrlId(recipe.id);
-    if (recipe.parser_error) {
-      return {
-        id: recipe.id,
-        url_id: urlId,
-        title: recipeDisplayName(recipe.id) || 'Untitled recipe',
-        tags: [],
-        ingredient_count: 0,
-        step_count: 0,
-        photo_available: false,
-        photo_version: '',
-        parser_error: recipe.parser_error,
-      };
-    }
-    const ast = recipe.recipe;
-    const metadata = recipeMetadata(recipe);
-    const title = normal(metadata.title || recipeDisplayName(recipe.id)) || 'Untitled recipe';
-    const tags = (metadata.tags || []).map(normal).filter(Boolean);
-    const stepCount = ast.sections.reduce((count, section) => count
-      + section.content.filter(content => content.type === 'step'
-        || content.type === 'text' && content.value.trim()).length, 0);
+  return recipePaths.map(recipePath => {
+    const recipe = loadRecipe(recipePath);
+    const metadata = recipe.display_metadata ?? {};
+    const steps = (recipe.recipe?.sections ?? []).flatMap(section => section.content)
+      .filter(content => content.type === 'step' || content.type === 'text' && content.value.trim());
     return {
       id: recipe.id,
-      url_id: urlId,
-      title,
-      tags,
-      ingredient_count: recipe.display.groupedIngredients.length,
-      step_count: stepCount,
+      url_id: recipe.url_id,
+      title: recipeTitle(recipePath, metadata),
+      tags: recipeTags(metadata),
+      ingredient_count: recipe.display?.groupedIngredients.length ?? 0,
+      step_count: steps.length,
       photo_available: recipe.photo_available,
       photo_version: recipe.photo_version,
+      parser_error: recipe.parser_error,
     };
   });
 }
@@ -471,11 +315,7 @@ function recipePathFromUrlId(id) {
   // Only recipes found by scanning the library can be opened. The lookup is
   // rebuilt on a miss so recipes added since the last listing still open, and
   // the file is rechecked in case it changed since the scan.
-  const rebuild = () => {
-    const fileIds = recipeInventory().map(([recipePath]) => path.relative(ROOT, recipePath).split(path.sep).join('/'));
-    recipeUrlLookup = firstRecipeByUrlId(fileIds);
-  };
-  if (!recipeUrlLookup || !recipeUrlLookup.has(id)) rebuild();
+  if (!recipeUrlLookup?.has(id)) refreshRecipeUrls();
   const fileId = recipeUrlLookup.get(id);
   const recipePath = fileId && safeExistingPath(path.join(ROOT, fileId));
   return recipePath && isRecipeFile(recipePath) ? recipePath : null;
@@ -497,6 +337,10 @@ function sendJson(res, value, status = 200) {
   send(res, JSON.stringify(value), 'application/json; charset=utf-8', status);
 }
 
+function sendText(res, text, status) {
+  send(res, text, 'text/plain; charset=utf-8', status);
+}
+
 async function handleRequest(req, res) {
   let url;
   let pathname;
@@ -504,12 +348,12 @@ async function handleRequest(req, res) {
     url = new URL(req.url, 'http://localhost');
     pathname = decodeURIComponent(url.pathname);
   } catch {
-    send(res, 'Bad request', 'text/plain; charset=utf-8', 400);
+    sendText(res, 'Bad request', 400);
     return;
   }
 
   if (req.method !== 'GET') {
-    send(res, 'Method not allowed', 'text/plain; charset=utf-8', 405);
+    sendText(res, 'Method not allowed', 405);
     return;
   }
 
@@ -522,15 +366,13 @@ async function handleRequest(req, res) {
 
   if (pathname.startsWith('/api/photos/')) {
     const recipePath = recipePathFromUrlId(pathname.slice('/api/photos/'.length));
-    if (!recipePath) { send(res, 'Photo not found', 'text/plain; charset=utf-8', 404); return; }
+    const photo = recipePath && recipePhotoPath(recipePath, loadRecipe(recipePath).display_metadata);
+    if (!photo) { sendText(res, 'Photo not found', 404); return; }
     try {
-      const recipe = parseRecipe(recipePath);
-      const photo = recipePhotoPath(recipePath, recipeMetadata(recipe));
-      if (!photo) { send(res, 'Photo not found', 'text/plain; charset=utf-8', 404); return; }
-      const { data, contentType } = await optimizedPhoto(photo, url.searchParams.get('size') || 'detail');
+      const { data, contentType } = await optimizedPhoto(photo, url.searchParams.get('size'));
       send(res, data, contentType, 200, 'public, max-age=31536000, immutable');
     } catch {
-      send(res, 'Photo not found', 'text/plain; charset=utf-8', 404);
+      sendText(res, 'Photo not found', 404);
     }
     return;
   }
@@ -544,36 +386,19 @@ async function handleRequest(req, res) {
     }
     const recipePath = recipePathFromUrlId(id);
     if (!recipePath) { sendJson(res, { error: 'Recipe not found.' }, 404); return; }
-    try {
-      sendJson(res, parseRecipe(recipePath, scale));
-    } catch (error) {
-      let source = '';
-      try { source = fs.readFileSync(recipePath, 'utf8'); } catch { /* Keep fallback response useful. */ }
-      sendJson(res, {
-        id,
-        source,
-        source_name: path.basename(recipePath),
-        parser_error: String(error?.message || error),
-        photo_available: false,
-        photo_version: '',
-      });
-    }
+    sendJson(res, loadRecipe(recipePath, scale));
     return;
   }
 
   if (pathname === '/' || pathname === '/index.html') {
-    try { send(res, fs.readFileSync(path.join(WEB, 'index.html')), 'text/html; charset=utf-8'); }
-    catch { send(res, 'Frontend file missing.', 'text/plain; charset=utf-8', 500); }
+    try { send(res, fs.readFileSync(path.join(WEB_ROOT, 'index.html')), 'text/html; charset=utf-8'); }
+    catch { sendText(res, 'Frontend file missing.', 500); }
     return;
   }
 
   if (pathname.startsWith('/static/')) {
-    const requestedAsset = path.resolve(WEB_ROOT, pathname.slice('/static/'.length));
-    const candidate = resolveExistingWithin(WEB_ROOT, requestedAsset);
-    if (!candidate) { send(res, 'Not found', 'text/plain; charset=utf-8', 404); return; }
-    try {
-      if (!fs.statSync(candidate).isFile()) { send(res, 'Not found', 'text/plain; charset=utf-8', 404); return; }
-    } catch { send(res, 'Not found', 'text/plain; charset=utf-8', 404); return; }
+    const candidate = resolveExistingWithin(WEB_ROOT, path.resolve(WEB_ROOT, pathname.slice('/static/'.length)));
+    if (!candidate || !isFileWithin(candidate, Infinity)) { sendText(res, 'Not found', 404); return; }
     const contentType = STATIC_MIMES[path.extname(candidate).toLowerCase()] || 'application/octet-stream';
     const cache = ['app.js', 'style.css', 'icons.js', 'theme.js'].includes(path.basename(candidate)) ? 'no-cache' : 'public, max-age=3600';
     send(res, fs.readFileSync(candidate), contentType, 200, cache);
@@ -584,7 +409,7 @@ async function handleRequest(req, res) {
     sendJson(res, { error: 'Not found.' }, 404);
     return;
   }
-  send(res, 'Not found', 'text/plain; charset=utf-8', 404);
+  sendText(res, 'Not found', 404);
 }
 
 /** Create the HTTP server. Configuration comes from the environment at import time. */
@@ -593,7 +418,7 @@ export function createKitchenServer() {
     handleRequest(req, res).catch(error => {
       // Keep stack traces in the container logs; don't reflect internal details to clients.
       console.error(`Request failed: ${error?.stack || error}`);
-      if (!res.headersSent) send(res, 'Internal server error', 'text/plain; charset=utf-8', 500);
+      if (!res.headersSent) sendText(res, 'Internal server error', 500);
       else res.destroy();
     });
   });

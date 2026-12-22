@@ -1,4 +1,4 @@
-const RECIPE_SUFFIXES = ['.cook.txt', '.cook', '.txt'];
+export const RECIPE_SUFFIXES = ['.cook.txt', '.cook', '.txt'];
 
 // Public recipe URLs omit the filename suffix but keep any subdirectory.
 export function recipeUrlId(fileId) {
