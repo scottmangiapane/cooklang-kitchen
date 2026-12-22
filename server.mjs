@@ -157,9 +157,9 @@ function isFileWithin(file, maxBytes) {
 }
 
 const hasRecipeSuffix = file => RECIPE_SUFFIXES.some(suffix => file.toLowerCase().endsWith(suffix));
-const recipeTitle = (recipePath, metadata) =>
+const recipeTitle = (recipePath, metadata = {}) =>
   normal(metadata.title || recipeBaseName(recipePath).replace(/[_-]/g, ' ')) || 'Untitled recipe';
-const recipeTags = metadata => (metadata.tags || []).map(normal).filter(Boolean);
+const recipeTags = metadata => [metadata.tags ?? []].flat().map(normal).filter(Boolean);
 const isRecipeFile = file => hasRecipeSuffix(file) && isFileWithin(file, MAX_RECIPE_BYTES);
 
 function recipePhotoPath(recipePath, metadata = {}) {
@@ -233,14 +233,27 @@ function parseRecipeSource(source, scale) {
 // Always returns a recipe; one that can't be read or parsed carries parser_error.
 function loadRecipe(recipePath, scale = 1) {
   const id = relativeId(recipePath);
-  const file = { id, url_id: recipeUrlId(id), source: '', source_name: path.basename(recipePath) };
+  const file = {
+    id,
+    url_id: recipeUrlId(id),
+    title: recipeTitle(recipePath),
+    tags: [],
+    source: '',
+    source_name: path.basename(recipePath),
+  };
   try {
     const signature = fileSignature(recipePath);
     const cached = parsedRecipes.get(recipePath);
     let recipe = scale === 1 && cached?.signature === signature ? cached.recipe : null;
     if (!recipe) {
       file.source = fs.readFileSync(recipePath, 'utf8');
-      recipe = { ...parseRecipeSource(file.source, scale), ...file };
+      const parsed = parseRecipeSource(file.source, scale);
+      recipe = {
+        ...file,
+        ...parsed,
+        title: recipeTitle(recipePath, parsed.display_metadata),
+        tags: recipeTags(parsed.display_metadata),
+      };
       if (scale === 1) parsedRecipes.set(recipePath, { signature, recipe });
     }
     // Photos can change without the recipe changing, so they are never cached.
@@ -294,14 +307,13 @@ function listRecipes() {
 
   return recipePaths.map(recipePath => {
     const recipe = loadRecipe(recipePath);
-    const metadata = recipe.display_metadata ?? {};
     const steps = (recipe.recipe?.sections ?? []).flatMap(section => section.content)
       .filter(content => content.type === 'step' || content.type === 'text' && content.value.trim());
     return {
       id: recipe.id,
       url_id: recipe.url_id,
-      title: recipeTitle(recipePath, metadata),
-      tags: recipeTags(metadata),
+      title: recipe.title,
+      tags: recipe.tags,
       ingredient_count: recipe.display?.groupedIngredients.length ?? 0,
       step_count: steps.length,
       photo_available: recipe.photo_available,

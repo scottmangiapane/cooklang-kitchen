@@ -93,6 +93,16 @@ test('treats only keys the parser interprets as standard metadata', async () => 
   assert.equal(meta['prep time'], '10 minutes');
 });
 
+test('sends the same title and tags to the library and recipe pages', async () => {
+  write('one_pot-stew.cook', '---\ntags: 5\n---\nBoil @water{1%l}.\n');
+  const listed = (await listRecipes()).recipes.find(item => item.id === 'one_pot-stew.cook');
+  const opened = await recipe('one_pot-stew');
+  for (const item of [listed, opened]) {
+    assert.equal(item.title, 'one pot stew');
+    assert.deepEqual(item.tags, ['5']);
+  }
+});
+
 test('finds photos only from image: or a file with the same name', async () => {
   fs.copyFileSync(path.join(samples, 'Shakshuka.jpg'), path.join(library, 'cover.jpg'));
   fs.copyFileSync(path.join(samples, 'Shakshuka.jpg'), path.join(library, 'Same Name.jpg'));

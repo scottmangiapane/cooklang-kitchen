@@ -44,7 +44,7 @@ async function readApiJson(response, fallbackMessage){
   if(!data||typeof data!=='object')throw new Error('The server returned an invalid response.');
   return data;
 }
-function tagMarkup(tags, limit=Infinity){ const all=tags||[]; const shown=all.slice(0,limit); const hidden=Math.max(0,all.length-shown.length); return shown.map(t=>`<span class="tag">${esc(t)}</span>`).join('')+(hidden?`<span class="tag tag-overflow" title="${hidden} more tags" aria-label="${hidden} more tags">+${hidden}</span>`:''); }
+function tagMarkup(tags, limit=Infinity){ const shown=tags.slice(0,limit); const hidden=tags.length-shown.length; return shown.map(t=>`<span class="tag">${esc(t)}</span>`).join('')+(hidden?`<span class="tag tag-overflow" title="${hidden} more tags" aria-label="${hidden} more tags">+${hidden}</span>`:''); }
 const TONES=4;
 function toneFor(text){let h=0;for(const c of String(text))h=(h*31+c.codePointAt(0))>>>0;return h%TONES;}
 function monogram(title){const ch=[...String(title).trim()].find(c=>/\p{L}|\p{N}/u.test(c));return ch?ch.toLocaleUpperCase():'•';}
@@ -90,12 +90,12 @@ function updateHome(){
 
 function renderResults(){
   const q=homeState.query.trim().toLocaleLowerCase();
-  const recipes=recipeCache.filter(r=>!q || r.title.toLocaleLowerCase().includes(q) || (r.tags||[]).some(t=>t.toLocaleLowerCase().includes(q)) || r.id.toLocaleLowerCase().includes(q));
+  const recipes=recipeCache.filter(r=>!q || r.title.toLocaleLowerCase().includes(q) || r.tags.some(t=>t.toLocaleLowerCase().includes(q)) || r.id.toLocaleLowerCase().includes(q));
   recipes.sort((a,b)=>a.title.localeCompare(b.title,undefined,{sensitivity:'base'}));
   document.getElementById('results-count').textContent=`${recipes.length} ${recipes.length===1?'recipe':'recipes'}${q?' found':''}`;
   document.getElementById('recipe-results').innerHTML=recipes.length?`<div class="recipe-grid">${recipes.map(r=>{
     const photo = r.photo_available ? `<img class="card-photo" src="${esc(photoUrl(r.url_id,'card',r.photo_version))}" alt="" loading="lazy" decoding="async">` : '';
-    return `<a class="recipe-card" href="${recipeUrl(r.url_id)}"><div class="card-media tone-${toneFor(r.title)}"><span class="card-monogram" aria-hidden="true">${esc(monogram(r.title))}</span>${photo}</div><h2 class="card-title">${esc(r.title)}</h2><div class="tag-row">${tagMarkup(r.tags,4)}</div><div class="card-footer"><span>${icon('forkKnife')} ${r.ingredient_count||0} ingredients</span><span>${icon('list')} ${r.step_count||0} steps</span></div></a>`;
+    return `<a class="recipe-card" href="${recipeUrl(r.url_id)}"><div class="card-media tone-${toneFor(r.title)}"><span class="card-monogram" aria-hidden="true">${esc(monogram(r.title))}</span>${photo}</div><h2 class="card-title">${esc(r.title)}</h2><div class="tag-row">${tagMarkup(r.tags,4)}</div><div class="card-footer"><span>${icon('forkKnife')} ${r.ingredient_count} ingredients</span><span>${icon('list')} ${r.step_count} steps</span></div></a>`;
   }).join('')}</div>`:`<div class="empty"><strong>${recipeCache.length?'No matching recipes':'No recipes found'}</strong><span>${recipeCache.length?'Try another name or tag.':'Add .cook or .txt recipe files to the mounted Recipes folder.'}</span></div>`;
 }
 
@@ -106,16 +106,6 @@ function focusHeading(){
 // Keys shown elsewhere on the page. Keys match the parser's spelling exactly.
 const HIDDEN_METADATA_KEYS = new Set(['title','description','tags','servings']);
 
-// Metadata normalization is owned by the server; the browser only renders it.
-function recipeMetadata(recipe){
-  return recipe.display_metadata && typeof recipe.display_metadata === 'object'
-    ? recipe.display_metadata
-    : {};
-}
-function recipeTags(meta){
-  const tags = Array.isArray(meta.tags) ? meta.tags : meta.tags == null ? [] : [meta.tags];
-  return tags.map(tag=>String(tag).trim()).filter(Boolean);
-}
 function metadataCards(meta,photoAvailable=false){
   const items=Object.entries(meta)
     .filter(([key])=>!HIDDEN_METADATA_KEYS.has(key)&&!(photoAvailable&&key==='image'))
@@ -292,17 +282,16 @@ function methodMarkup(recipe){
 function renderRecipe(recipe){
   currentRecipe=recipe;
   if(recipe.parser_error){app.innerHTML=`<div class="error-banner">This recipe could not be parsed: ${esc(recipe.parser_error)}</div><details class="raw-toggle" open><summary>View original Cooklang source</summary><pre>${esc(recipe.source||'')}</pre></details>`;return;}
-  const meta=recipeMetadata(recipe);
+  const meta=recipe.display_metadata,title=recipe.title;
   servingStateFor(meta);
   checkedIngredients=new Set();
   const ingredientSections=sidebarIngredients(recipe),ingredientCount=ingredientSections.reduce((count,section)=>count+section.items.length,0),cookware=sidebarCookware(recipe);
-  const title=String(meta.title||recipe.id.replace(/\.cook(?:\.txt)?$|\.txt$/i,'').replace(/[_-]/g,' ')||'Untitled recipe');
   document.title=`${title} · ${SITE_TITLE}`;
-  const tags=recipeTags(meta),photo=recipe.photo_available?`<img class="recipe-photo" src="${esc(photoUrl(recipe.url_id,'detail',recipe.photo_version))}" alt="">`:'';
+  const photo=recipe.photo_available?`<img class="recipe-photo" src="${esc(photoUrl(recipe.url_id,'detail',recipe.photo_version))}" alt="">`:'';
   const method=methodMarkup(recipe);
   const description=typeof meta.description==='string'?meta.description.trim():'';
   const descriptionMarkup=description?`<p class="recipe-description">${esc(description)}</p>`:'';
-  const tagsMarkup=tags.length?`<div class="recipe-tags">${tagMarkup(tags)}</div>`:'';
+  const tagsMarkup=recipe.tags.length?`<div class="recipe-tags">${tagMarkup(recipe.tags)}</div>`:'';
   app.innerHTML=`
     <section class="recipe-header ${recipe.photo_available?'has-photo':''}"><div class="recipe-header-copy"><h1 class="recipe-title" tabindex="-1">${esc(title)}</h1>${descriptionMarkup}${tagsMarkup}<div class="recipe-deck"><span class="meta-pill">${icon('forkKnife')} <b>${ingredientCount}</b> ingredients</span><span class="meta-pill">${icon('list')} <b>${method.stepCount}</b> steps</span></div>${metadataCards(meta,recipe.photo_available)}</div>${photo?`<div class="recipe-photo-frame">${photo}</div>`:''}</section>
     <div class="detail-layout"><aside class="ingredients-column"><section class="side-section"><div class="serving-row">${renderServingControl()}</div><div class="error-banner" id="scale-error" role="alert" hidden></div><h2 class="section-heading">Ingredients <span>(${ingredientCount})</span></h2><div id="ingredient-sections">${ingredientSectionsMarkup(ingredientSections)}</div></section><section class="side-section"><h2 class="section-heading">${icon('cookingPot')} Cookware</h2><div id="cookware-list">${cookwareMarkup(cookware)}</div></section></aside><section class="instructions"><h2 class="section-heading instruction-heading">${icon('list')} Method</h2><div id="method-steps">${method.markup}</div></section></div>
