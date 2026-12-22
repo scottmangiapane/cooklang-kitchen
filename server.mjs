@@ -33,14 +33,12 @@ let ROOT = LIBRARY_ROOT;
 const WEB = path.join(APP_DIR, 'static');
 const WEB_ROOT = resolveRoot(WEB);
 const IMAGE_CACHE_DIR = path.resolve(process.env.IMAGE_CACHE_DIR || '/image-cache');
-const RECIPE_CACHE_DIR = path.resolve(process.env.RECIPE_CACHE_DIR || '/recipe-cache');
 const PORT = 8080;
 // Bound parsing and image work to files of a reasonable size. Override only for a trusted library.
 const MAX_RECIPE_BYTES = 5 * 1024 * 1024;
 const MAX_IMAGE_BYTES = 25 * 1024 * 1024;
 const MAX_IMAGE_PIXELS = 40_000_000;
 const RECIPE_SUFFIXES = ['.cook.txt', '.cook', '.txt'];
-const RECIPE_CACHE_VERSION = 15;
 const IMAGE_SIZES = { card: { width: 800, height: 560 }, detail: { width: 1440, height: 1200 } };
 const IMAGE_MIMES = {
   '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png',
@@ -305,36 +303,12 @@ async function optimizedPhoto(photoPath, requestedVariant) {
 
 function fileSignature(recipePath) {
   const stat = fs.statSync(recipePath, { bigint: true });
-  return { mtime_ns: stat.mtimeNs.toString(), size: stat.size.toString(), inode: stat.ino.toString() };
+  return `${stat.mtimeNs}-${stat.size}-${stat.ino}`;
 }
 
-function cachePath(relativeId) {
-  return path.join(RECIPE_CACHE_DIR, `${hash(relativeId)}.json`);
-}
-
-function readRecipeCache(relativeId, signature) {
-  const memory = parsedRecipes.get(relativeId);
-  if (memory && !memory.retry && JSON.stringify(memory.signature) === JSON.stringify(signature)) return memory.recipe;
-  try {
-    const payload = JSON.parse(fs.readFileSync(cachePath(relativeId), 'utf8'));
-    if (payload.version === RECIPE_CACHE_VERSION && JSON.stringify(payload.signature) === JSON.stringify(signature) && payload.recipe && typeof payload.recipe === 'object') {
-      parsedRecipes.set(relativeId, { signature, recipe: payload.recipe });
-      return payload.recipe;
-    }
-  } catch { /* Missing, stale, or malformed cache. */ }
-  return null;
-}
-
-function writeRecipeCache(relativeId, signature, recipe) {
-  try {
-    fs.mkdirSync(RECIPE_CACHE_DIR, { recursive: true });
-    const destination = cachePath(relativeId);
-    const temporary = `${destination}.${process.pid}.tmp`;
-    fs.writeFileSync(temporary, JSON.stringify({ version: RECIPE_CACHE_VERSION, signature, recipe }));
-    fs.renameSync(temporary, destination);
-  } catch (error) {
-    console.log(`Recipe cache write failed for ${relativeId}: ${error?.name || 'Error'}`);
-  }
+function cachedRecipe(relativeId, signature) {
+  const entry = parsedRecipes.get(relativeId);
+  return entry && !entry.retry && entry.signature === signature ? entry.recipe : null;
 }
 
 function parseRecipeSource(recipePath, source, scale = 1) {
@@ -369,7 +343,6 @@ function parseUncachedPaths(entries) {
       const source = fs.readFileSync(recipePath, 'utf8');
       const recipe = parseRecipeSource(recipePath, source, 1);
       parsedRecipes.set(relativeId, { signature, recipe });
-      writeRecipeCache(relativeId, signature, recipe);
     } catch (error) {
       const recipe = {
         id: relativeId,
@@ -400,7 +373,7 @@ function parseRecipe(recipePath, scale = 1) {
 
   const relativeId = path.relative(ROOT, recipePath).split(path.sep).join('/');
   const signature = fileSignature(recipePath);
-  const cached = readRecipeCache(relativeId, signature);
+  const cached = cachedRecipe(relativeId, signature);
   if (cached) return refreshPhotoFields(cached, recipePath);
   parseUncachedPaths([[recipePath, signature]]);
   const entry = parsedRecipes.get(relativeId);
@@ -463,14 +436,12 @@ function loadRecipeLibrary() {
   const inventory = recipeInventory();
   const activeIds = new Set(inventory.map(([recipePath]) => path.relative(ROOT, recipePath).split(path.sep).join('/')));
   for (const relativeId of parsedRecipes.keys()) {
-    if (activeIds.has(relativeId)) continue;
-    parsedRecipes.delete(relativeId);
-    try { fs.unlinkSync(cachePath(relativeId)); } catch { /* Missing or unavailable cache. */ }
+    if (!activeIds.has(relativeId)) parsedRecipes.delete(relativeId);
   }
 
   const misses = inventory.filter(([recipePath, signature]) => {
     const relativeId = path.relative(ROOT, recipePath).split(path.sep).join('/');
-    return readRecipeCache(relativeId, signature) === null;
+    return cachedRecipe(relativeId, signature) === null;
   });
   parseUncachedPaths(misses);
 
@@ -662,6 +633,6 @@ export function createKitchenServer() {
 // Listen only when run directly, so tests can import the server.
 if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
   createKitchenServer().listen(PORT, '0.0.0.0', () => {
-    console.log(`Cooklang Kitchen serving ${LIBRARY_ROOT} on :${PORT}; image cache ${IMAGE_CACHE_DIR}; recipe cache ${RECIPE_CACHE_DIR}`);
+    console.log(`Cooklang Kitchen serving ${LIBRARY_ROOT} on :${PORT}; image cache ${IMAGE_CACHE_DIR}`);
   });
 }

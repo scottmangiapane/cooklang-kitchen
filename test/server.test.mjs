@@ -12,7 +12,6 @@ const library = path.join(sandbox, 'recipes');
 fs.mkdirSync(library);
 process.env.RECIPES_DIR = library;
 process.env.IMAGE_CACHE_DIR = path.join(sandbox, 'image-cache');
-process.env.RECIPE_CACHE_DIR = path.join(sandbox, 'recipe-cache');
 
 const samples = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'samples');
 const { createKitchenServer } = await import('../server.mjs');

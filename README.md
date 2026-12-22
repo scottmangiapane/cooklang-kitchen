@@ -56,7 +56,7 @@ The app is a small Node.js server (`server.mjs`) and a plain HTML, CSS, and Java
 ```sh
 npm install
 npm test
-RECIPES_DIR=recipes IMAGE_CACHE_DIR=image-cache RECIPE_CACHE_DIR=recipe-cache npm start
+RECIPES_DIR=recipes IMAGE_CACHE_DIR=image-cache npm start
 ```
 
 The server listens on port 8080, so stop the Docker container first.
