@@ -39,7 +39,10 @@ const MAX_RECIPE_BYTES = 5 * 1024 * 1024;
 const MAX_IMAGE_BYTES = 25 * 1024 * 1024;
 const MAX_IMAGE_PIXELS = 40_000_000;
 const RECIPE_SUFFIXES = ['.cook.txt', '.cook', '.txt'];
-const IMAGE_SIZES = { card: { width: 800, height: 560 }, detail: { width: 1440, height: 1200 } };
+const IMAGE_SIZES = {
+  card: { width: 800, height: 560, quality: 86 },
+  detail: { width: 1440, height: 1200, quality: 84 },
+};
 const IMAGE_MIMES = {
   '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png',
   '.webp': 'image/webp', '.avif': 'image/avif', '.gif': 'image/gif',
@@ -242,63 +245,35 @@ function photoVersion(photoPath) {
 }
 
 async function optimizedPhoto(photoPath, requestedVariant) {
-  const originalType = IMAGE_MIMES[path.extname(photoPath).toLowerCase()] || 'application/octet-stream';
-  const variant = IMAGE_SIZES[requestedVariant] ? requestedVariant : 'detail';
+  const variant = Object.hasOwn(IMAGE_SIZES, requestedVariant) ? requestedVariant : 'detail';
+  // The version is part of the name, so an edited photo gets a new cache file.
   const relative = path.relative(ROOT, photoPath).split(path.sep).join('/');
-  const outputKey = hash(`${relative}::${variant}`, 28);
-  const output = path.join(IMAGE_CACHE_DIR, `${outputKey}.webp`);
-  const manifest = path.join(IMAGE_CACHE_DIR, `${outputKey}.json`);
+  const output = path.join(IMAGE_CACHE_DIR, `${hash(`${relative}::${photoVersion(photoPath)}::${variant}`)}.webp`);
+  try { return { data: fs.readFileSync(output), contentType: 'image/webp' }; }
+  catch { /* Not cached yet. */ }
 
-  let signature;
-  try {
-    const stat = fs.statSync(photoPath, { bigint: true });
-    signature = {
-      version: 3,
-      source: relative,
-      mtime_ns: stat.mtimeNs.toString(),
-      size: stat.size.toString(),
-      variant,
-    };
-  } catch {
-    return { data: fs.readFileSync(photoPath), contentType: originalType };
+  if (!imageJobs.has(output)) {
+    imageJobs.set(output, resizePhoto(photoPath, variant, output).finally(() => imageJobs.delete(output)));
   }
+  return imageJobs.get(output);
+}
 
-  const cached = () => {
-    try {
-      const oldSignature = JSON.parse(fs.readFileSync(manifest, 'utf8'));
-      if (JSON.stringify(oldSignature) === JSON.stringify(signature) && fs.existsSync(output)) {
-        return fs.readFileSync(output);
-      }
-    } catch { /* Missing or outdated cache. */ }
-    return null;
-  };
-  const cachedImage = cached();
-  if (cachedImage) return { data: cachedImage, contentType: 'image/webp' };
-  if (imageJobs.has(outputKey)) return imageJobs.get(outputKey);
-
-  const job = (async () => {
-    try {
-      fs.mkdirSync(IMAGE_CACHE_DIR, { recursive: true });
-      const size = IMAGE_SIZES[variant];
-      const webp = await sharp(photoPath, { animated: false, limitInputPixels: MAX_IMAGE_PIXELS })
-        .rotate()
-        .resize({ width: size.width, height: size.height, fit: 'inside', withoutEnlargement: true })
-        .webp({ quality: variant === 'card' ? 86 : 84, effort: 5 })
-        .toBuffer();
-      const tempImage = `${output}.${process.pid}.tmp`;
-      const tempManifest = `${manifest}.${process.pid}.tmp`;
-      fs.writeFileSync(tempImage, webp);
-      fs.writeFileSync(tempManifest, JSON.stringify(signature));
-      fs.renameSync(tempImage, output);
-      fs.renameSync(tempManifest, manifest);
-      return { data: webp, contentType: 'image/webp' };
-    } catch {
-      return { data: fs.readFileSync(photoPath), contentType: originalType };
-    }
-  })();
-  imageJobs.set(outputKey, job);
-  try { return await job; }
-  finally { imageJobs.delete(outputKey); }
+async function resizePhoto(photoPath, variant, output) {
+  try {
+    const { width, height, quality } = IMAGE_SIZES[variant];
+    const data = await sharp(photoPath, { animated: false, limitInputPixels: MAX_IMAGE_PIXELS })
+      .rotate()
+      .resize({ width, height, fit: 'inside', withoutEnlargement: true })
+      .webp({ quality, effort: 5 })
+      .toBuffer();
+    const temporary = `${output}.${process.pid}.tmp`;
+    fs.mkdirSync(IMAGE_CACHE_DIR, { recursive: true });
+    fs.writeFileSync(temporary, data);
+    fs.renameSync(temporary, output);
+    return { data, contentType: 'image/webp' };
+  } catch {
+    return { data: fs.readFileSync(photoPath), contentType: IMAGE_MIMES[path.extname(photoPath).toLowerCase()] };
+  }
 }
 
 function fileSignature(recipePath) {
